@@ -1,0 +1,6 @@
+{
+  "name": "Balita Center",
+  "description": "Sistem operasi lengkap untuk jaringan sekolah Montessori dan childcare di Indonesia, dengan laporan harian sebagai produk inti, kurikulum Montessori terstruktur, keuangan SPP, dan portal orang tua Balita Connect.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

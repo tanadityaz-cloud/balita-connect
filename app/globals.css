@@ -1,0 +1,93 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --font-display: var(--font-display), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-bc-blue: #173FAD;
+  --color-bc-blue-dark: #102C7A;
+  --color-bc-blue-deep: #0D2464;
+  --color-bc-teal: #008F83;
+  --color-bc-cream: #FFF9F0;
+  --color-bc-sage: #BCE9D7;
+  --color-bc-ink: #16233F;
+  --color-bc-muted: #5A6B8A;
+  --color-bc-border: #E6EAF2;
+  --color-bc-error: #B3261E;
+}
+
+:root {
+  --bc-blue: #173FAD;
+  --bc-blue-dark: #102C7A;
+  --bc-teal: #008F83;
+  --bc-cream: #FFF9F0;
+  --bc-sage: #BCE9D7;
+  --bc-surface: #FFFFFF;
+  --bc-ink: #16233F;
+  --bc-muted: #5A6B8A;
+  --bc-border: #E6EAF2;
+  --bc-error: #B3261E;
+  --bc-warning: #B45309;
+
+  /* Motiongraphy tokens */
+  --motion-press: 80ms;
+  --motion-hover: 160ms;
+  --motion-tab: 240ms;
+  --motion-modal: 360ms;
+  --motion-page: 480ms;
+}
+
+body {
+  background-color: var(--bc-cream);
+  color: var(--bc-ink);
+  font-family: var(--font-sans), "Inter", system-ui, sans-serif;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display), "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+/* Press micro-interaction token (80ms, scale 0.98) */
+.btn-press {
+  transition: transform var(--motion-press) ease-out, background-color var(--motion-hover) ease-out, border-color var(--motion-hover) ease-out, color var(--motion-hover) ease-out;
+}
+.btn-press:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Visible accessible keyboard focus ring */
+*:focus-visible {
+  outline: 2px solid #173FAD;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-receipt, .print-receipt * {
+    visibility: visible;
+  }
+  .print-receipt {
+    position: absolute;
+    inset: 0;
+    background: #FFFFFF !important;
+    padding: 24px !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

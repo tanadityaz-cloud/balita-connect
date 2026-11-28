@@ -1,0 +1,709 @@
+'use client';
+
+import React from 'react';
+import { motion } from 'motion/react';
+import {
+  ArrowRight,
+  CalendarClock,
+  ClipboardCheck,
+  FileText,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
+import {
+  ChildAvatar,
+  StatusChip,
+} from '@/components/ui-primitives';
+import {
+  DAILY_FLOW_SCHEDULE,
+  WEEKLY_ATTENDANCE_DATA,
+} from '@/lib/seed-data';
+import {
+  formatIndonesianDate,
+  formatRupiah,
+  getTimeGreeting,
+} from '@/lib/utils';
+import type {
+  AdmissionLead,
+  Branch,
+  Child,
+  DailyReport,
+  DemoRole,
+  Invoice,
+  LeaveRequest,
+  NavSectionId,
+} from '@/lib/types';
+
+interface DashboardViewProps {
+  demoRole: DemoRole;
+  activeBranchId: string;
+  branches: Branch[];
+  childrenList: Child[];
+  reports: DailyReport[];
+  invoices: Invoice[];
+  leads: AdmissionLead[];
+  leaveRequests: LeaveRequest[];
+  onNavigate: (section: NavSectionId) => void;
+  onCreateDailyReport: () => void;
+  onOpenChild: (childId: string) => void;
+}
+
+const noopSubscribe = () => () => {};
+
+function useHydrationSafeGreeting() {
+  return React.useSyncExternalStore(
+    noopSubscribe,
+    () => getTimeGreeting(),
+    () => 'Selamat datang'
+  );
+}
+
+export function DashboardView({
+  demoRole,
+  activeBranchId,
+  branches,
+  childrenList,
+  reports,
+  invoices,
+  leads,
+  leaveRequests,
+  onNavigate,
+  onCreateDailyReport,
+  onOpenChild,
+}: DashboardViewProps) {
+  const isAllBranches = demoRole === 'owner' && activeBranchId === 'all';
+  const activeBranch =
+    branches.find((b) => b.id === activeBranchId) || branches[0];
+
+  // Role-aware & branch-aware scoping (Guru focuses on Toddler & Playgroup)
+  const scopedChildren = childrenList.filter((c) => {
+    const branchMatch = isAllBranches || c.branchId === activeBranchId;
+    if (!branchMatch) return false;
+    if (demoRole === 'guru') {
+      return c.program === 'Toddler' || c.program === 'Playgroup';
+    }
+    return true;
+  });
+
+  const scopedReports = reports.filter((r) => {
+    const branchMatch = isAllBranches || r.branchId === activeBranchId;
+    if (!branchMatch) return false;
+    if (demoRole === 'guru') {
+      const child = childrenList.find((c) => c.id === r.childId);
+      return child?.program === 'Toddler' || child?.program === 'Playgroup';
+    }
+    return true;
+  });
+
+  const scopedInvoices = invoices.filter(
+    (inv) => isAllBranches || inv.branchId === activeBranchId
+  );
+
+  const scopedLeads = leads.filter(
+    (lead) => isAllBranches || lead.branchId === activeBranchId
+  );
+
+  const scopedLeaves = leaveRequests.filter(
+    (lv) =>
+      lv.status === 'Menunggu' &&
+      (isAllBranches || lv.branchId === activeBranchId)
+  );
+
+  const activeChildrenCount = scopedChildren.filter(
+    (c) => c.status === 'Aktif'
+  ).length;
+  const presentToday = scopedChildren.filter(
+    (c) => c.attendanceToday === 'Hadir'
+  ).length;
+  const izinToday = scopedChildren.filter(
+    (c) => c.attendanceToday === 'Izin'
+  ).length;
+  const sakitToday = scopedChildren.filter(
+    (c) => c.attendanceToday === 'Sakit'
+  ).length;
+
+  const waitingReviewReports = scopedReports.filter(
+    (r) => r.status === 'menunggu_review'
+  );
+  const revisionReports = scopedReports.filter((r) => r.status === 'revisi');
+  const publishedReports = scopedReports.filter((r) => r.status === 'published');
+
+  const unpaidInvoices = scopedInvoices.filter(
+    (inv) => inv.status === 'menunggu' || inv.status === 'gagal'
+  );
+  const unpaidTotal = unpaidInvoices.reduce((acc, inv) => acc + inv.amount, 0);
+  const paidTotal = scopedInvoices
+    .filter((inv) => inv.status === 'lunas')
+    .reduce((acc, inv) => acc + inv.amount, 0);
+
+  const newLeads = scopedLeads.filter((l) => l.stage === 'lead_baru');
+
+  // Weekly attendance bars computed cleanly from consistent data
+  const weeklySeries = isAllBranches
+    ? ['Sen', 'Sel', 'Rab', 'Kam', 'Jum'].map((day, idx) => {
+        const hadir = branches.reduce(
+          (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.hadir || 0),
+          0
+        );
+        const total = branches.reduce(
+          (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.total || 0),
+          0
+        );
+        return { day, hadir, total };
+      })
+    : (WEEKLY_ATTENDANCE_DATA[activeBranch.id] ||
+        WEEKLY_ATTENDANCE_DATA['cabang-malang']).map((row, idx) =>
+        idx === 4 ? { ...row, hadir: presentToday, total: Math.max(activeChildrenCount, 1) } : row
+      );
+
+  const maxWeeklyTotal = Math.max(...weeklySeries.map((w) => w.total), 1);
+
+  const timeGreeting = useHydrationSafeGreeting();
+
+  const greetingName =
+    demoRole === 'owner'
+      ? 'Ibu Nadia'
+      : demoRole === 'kepala_sekolah'
+      ? 'Ibu Rini'
+      : demoRole === 'guru'
+      ? 'Ibu Sari'
+      : 'Bapak Dimas';
+
+  const summaryLine =
+    demoRole === 'staf_keuangan'
+      ? `Ada ${unpaidInvoices.length} tagihan SPP belum lunas senilai ${formatRupiah(unpaidTotal)} yang perlu ditindaklanjuti minggu ini.`
+      : demoRole === 'guru'
+      ? `${presentToday} dari ${activeChildrenCount} anak kelas Toddler dan Playgroup hadir hari ini, dengan ${revisionReports.length} laporan perlu revisi.`
+      : `${presentToday} dari ${activeChildrenCount} anak hadir hari ini, ${waitingReviewReports.length} laporan menunggu review, dan ${newLeads.length} lead baru masuk ke pipeline.`;
+
+  const attentionQueue = [
+    ...(demoRole !== 'staf_keuangan'
+      ? [
+          {
+            id: 'att-review',
+            title: `${waitingReviewReports.length} Laporan menunggu review`,
+            detail:
+              waitingReviewReports.length > 0
+                ? 'Periksa syarat apparatus & foto sebelum terbit ke orang tua.'
+                : 'Semua antrean review hari ini sudah tuntas.',
+            badge:
+              waitingReviewReports.length > 0
+                ? `${waitingReviewReports.length} antrean`
+                : 'Selesai',
+            tone: (waitingReviewReports.length > 0 ? 'amber' : 'teal') as
+              | 'amber'
+              | 'teal',
+            icon: ClipboardCheck,
+            action: () => onNavigate('daily-reports'),
+          },
+        ]
+      : []),
+    ...(demoRole !== 'guru'
+      ? [
+          {
+            id: 'att-spp',
+            title: `${unpaidInvoices.length} Tagihan SPP belum lunas`,
+            detail: `Total ${formatRupiah(unpaidTotal)} menunggu pelunasan atau konfirmasi staf.`,
+            badge: `${unpaidInvoices.length} tagihan`,
+            tone: (unpaidInvoices.length > 0 ? 'red' : 'teal') as 'red' | 'teal',
+            icon: Wallet,
+            action: () => onNavigate('keuangan'),
+          },
+        ]
+      : []),
+    ...(demoRole === 'owner' || demoRole === 'kepala_sekolah'
+      ? [
+          {
+            id: 'att-lead',
+            title: `${newLeads.length} Lead admission baru`,
+            detail:
+              newLeads.length > 0
+                ? `Terbaru: ${newLeads[0].childName} (${newLeads[0].source}).`
+                : 'Belum ada lead baru hari ini.',
+            badge: `${newLeads.length} lead`,
+            tone: 'blue' as const,
+            icon: UserPlus,
+            action: () => onNavigate('admission'),
+          },
+        ]
+      : []),
+    ...(demoRole === 'guru'
+      ? [
+          {
+            id: 'att-revisi',
+            title: `${revisionReports.length} Laporan perlu revisi`,
+            detail:
+              revisionReports.length > 0
+                ? 'Kepala sekolah meninggalkan catatan perbaikan pada laporan harian.'
+                : 'Tidak ada catatan revisi terbuka.',
+            badge: `${revisionReports.length} revisi`,
+            tone: (revisionReports.length > 0 ? 'red' : 'teal') as 'red' | 'teal',
+            icon: FileText,
+            action: () => onNavigate('daily-reports'),
+          },
+        ]
+      : []),
+    ...(demoRole === 'kepala_sekolah' || demoRole === 'owner'
+      ? [
+          {
+            id: 'att-cuti',
+            title: `${scopedLeaves.length} Pengajuan cuti staf`,
+            detail: 'Menunggu persetujuan jadwal pengganti kelas.',
+            badge: `${scopedLeaves.length} menunggu`,
+            tone: 'neutral' as const,
+            icon: CalendarClock,
+            action: () => onNavigate('sdm'),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="space-y-6 lg:space-y-8">
+      {/* Row 1: Focal Hero Greeting Card + Actionable "Perlu Perhatian" Panel */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+        {/* Dominant Focal Anchor: Deep Blue Greeting Card */}
+        <section className="relative flex flex-col justify-between overflow-hidden rounded-[20px] bg-[#173FAD] p-6 text-white shadow-[0_14px_34px_rgba(23,63,173,0.18)] sm:p-8 lg:col-span-8">
+          {/* Subtle Sage & Teal Montessori geometric circles on right */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-12 h-52 w-52 rounded-full bg-[#BCE9D7]/18"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-16 right-20 h-44 w-44 rounded-full bg-[#008F83]/32"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-14 top-1/2 hidden h-16 w-16 -translate-y-1/2 rounded-full border-2 border-[#BCE9D7]/30 sm:block"
+          />
+
+          <div className="relative z-10">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#BCE9D7]">
+              <span>{formatIndonesianDate('2026-11-27')}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {isAllBranches
+                  ? 'Konsolidasi 3 Cabang (Malang, Batu, Surabaya)'
+                  : activeBranch.name}
+              </span>
+            </div>
+
+            <h2 className="mt-3 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              {timeGreeting}, {greetingName}
+            </h2>
+
+            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#E4ECFD] sm:text-[15px]">
+              {summaryLine}
+            </p>
+          </div>
+
+          <div className="relative z-10 mt-7 flex flex-wrap items-center gap-3">
+            {demoRole === 'staf_keuangan' ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('keuangan')}
+                className="btn-press inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#008F83] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00776D]"
+              >
+                Kelola Tagihan SPP
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onCreateDailyReport}
+                className="btn-press inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#008F83] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00776D]"
+              >
+                Buat Laporan Harian
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('balita-connect')}
+              className="btn-press inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/18"
+            >
+              Pratinjau Balita Connect
+            </button>
+          </div>
+        </section>
+
+        {/* Perlu Perhatian Queue */}
+        <section className="flex flex-col justify-between rounded-[20px] border border-[#E6EAF2] bg-white p-5 sm:p-6 lg:col-span-4">
+          <div>
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#16233F]">
+                Perlu Perhatian
+              </h3>
+              <span className="text-xs font-medium text-[#5A6B8A]">
+                Antrean hari ini
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              {attentionQueue.slice(0, 3).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.action}
+                    className="btn-press group flex w-full items-start gap-3 rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-3.5 text-left transition-colors hover:border-[#173FAD]/35 hover:bg-white"
+                  >
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#173FAD] border border-[#E6EAF2]">
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-semibold text-[#16233F] group-hover:text-[#173FAD]">
+                          {item.title}
+                        </p>
+                        <StatusChip label={item.badge} tone={item.tone} />
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#5A6B8A]">
+                        {item.detail}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Row 2: Varied-Size Metric Cards Following Importance (NOT 4 identical boxes) */}
+      <section aria-label="Ringkasan operasional" className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {/* Primary Highlight Metric (5 cols, soft Sage accent surface) */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.36, ease: 'easeOut' }}
+          className="rounded-[20px] border border-[#BCE9D7] bg-[#F2FBF7] p-6 md:col-span-5"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-[#0E4D45]">
+                Kehadiran Anak Hari Ini
+              </p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="font-display text-4xl font-extrabold tabular-nums text-[#16233F]">
+                  {presentToday}
+                </span>
+                <span className="text-sm font-semibold text-[#5A6B8A] tabular-nums">
+                  dari {activeChildrenCount} anak aktif
+                </span>
+              </div>
+            </div>
+            <StatusChip
+              label={`${Math.round((presentToday / Math.max(activeChildrenCount, 1)) * 100)}% Hadir`}
+              tone="teal"
+            />
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-4 border-t border-[#BCE9D7] pt-4 text-xs font-medium text-[#16233F]">
+            <span>
+              Hadir: <strong className="tabular-nums">{presentToday}</strong>
+            </span>
+            <span aria-hidden="true" className="text-[#8CA8A0]">·</span>
+            <span>
+              Izin: <strong className="tabular-nums">{izinToday}</strong>
+            </span>
+            <span aria-hidden="true" className="text-[#8CA8A0]">·</span>
+            <span>
+              Sakit: <strong className="tabular-nums">{sakitToday}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('anak')}
+              className="ml-auto font-semibold text-[#173FAD] hover:underline"
+            >
+              Lihat daftar anak
+            </button>
+          </div>
+        </motion.div>
+
+        {/* Secondary Metric 1: Daily Reports Progress (4 cols) */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.36, delay: 0.06, ease: 'easeOut' }}
+          className="flex flex-col justify-between rounded-[20px] border border-[#E6EAF2] bg-white p-6 md:col-span-4"
+        >
+          <div>
+            <p className="text-sm font-semibold text-[#5A6B8A]">
+              Laporan Harian Hari Ini
+            </p>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="font-display text-3xl font-extrabold tabular-nums text-[#16233F]">
+                {publishedReports.length}
+              </span>
+              <span className="text-sm text-[#5A6B8A]">
+                terbit di Balita Connect
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#E6EAF2] pt-4">
+            <StatusChip
+              label={`${waitingReviewReports.length} Menunggu Review`}
+              tone="amber"
+            />
+            <StatusChip
+              label={`${revisionReports.length} Revisi`}
+              tone="red"
+            />
+          </div>
+        </motion.div>
+
+        {/* Secondary Metric 2: SPP Billing Summary (3 cols) */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.36, delay: 0.12, ease: 'easeOut' }}
+          className="flex flex-col justify-between rounded-[20px] border border-[#E6EAF2] bg-white p-6 md:col-span-3"
+        >
+          <div>
+            <p className="text-sm font-semibold text-[#5A6B8A]">
+              SPP Terkumpul (Nov)
+            </p>
+            <p className="mt-2 font-display text-2xl font-extrabold tabular-nums text-[#16233F]">
+              {formatRupiah(paidTotal)}
+            </p>
+          </div>
+          <div className="mt-4 border-t border-[#E6EAF2] pt-3 text-xs text-[#5A6B8A]">
+            Belum lunas:{' '}
+            <span className="font-semibold tabular-nums text-[#B3261E]">
+              {formatRupiah(unpaidTotal)}
+            </span>
+          </div>
+        </motion.div>
+      </section>
+
+      {/* Owner Multi-Branch Consolidation Strip (only for Owner role) */}
+      {demoRole === 'owner' && (
+        <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-bold text-[#16233F]">
+                Konsolidasi Jaringan Cabang
+              </h3>
+              <p className="text-xs text-[#5A6B8A]">
+                Perbandingan jumlah anak aktif dan pelunasan SPP per cabang (Data Contoh).
+              </p>
+            </div>
+            <StatusChip label="Mode Owner · 3 Cabang" tone="blue" />
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+            {branches.map((branch) => {
+              const bKids = childrenList.filter((c) => c.branchId === branch.id);
+              const bPaid = invoices
+                .filter((i) => i.branchId === branch.id && i.status === 'lunas')
+                .reduce((s, i) => s + i.amount, 0);
+              const bUnpaid = invoices.filter(
+                (i) => i.branchId === branch.id && i.status !== 'lunas'
+              ).length;
+              return (
+                <div
+                  key={branch.id}
+                  className="rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/55 p-4"
+                >
+                  <p className="font-display text-sm font-bold text-[#16233F]">
+                    {branch.shortName}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#5A6B8A]">
+                    {branch.principalName}
+                  </p>
+                  <div className="mt-3 flex items-baseline justify-between border-t border-[#E6EAF2] pt-3 text-xs">
+                    <span className="text-[#5A6B8A]">
+                      Anak aktif:{' '}
+                      <strong className="tabular-nums text-[#16233F]">
+                        {bKids.length}
+                      </strong>
+                    </span>
+                    <span className="font-semibold tabular-nums text-[#008F83]">
+                      {formatRupiah(bPaid)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#5A6B8A]">
+                    {bUnpaid} tagihan belum lunas
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Row 3: Attendance Question Bar Chart + Today's Class Schedule & Recent Leads */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Weekly Attendance Bar Chart */}
+        <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="font-display text-lg font-bold text-[#16233F]">
+                Berapa anak yang hadir minggu ini?
+              </h3>
+              <p className="mt-0.5 text-xs text-[#5A6B8A]">
+                Rekap kehadiran Senin sampai Jumat ({isAllBranches ? 'Semua Cabang' : activeBranch.shortName})
+              </p>
+            </div>
+            <span className="text-xs font-semibold tabular-nums text-[#008F83]">
+              Kapasitas aktif: {activeChildrenCount} anak
+            </span>
+          </div>
+
+          <div className="mt-8 grid grid-cols-5 items-end gap-3 sm:gap-5">
+            {weeklySeries.map((bar) => {
+              const pct = Math.round((bar.hadir / Math.max(bar.total, 1)) * 100);
+              const heightPx = Math.max(24, Math.round((bar.hadir / maxWeeklyTotal) * 168));
+              return (
+                <div key={bar.day} className="flex flex-col items-center gap-2">
+                  <span className="text-xs font-bold tabular-nums text-[#16233F]">
+                    {bar.hadir}/{bar.total}
+                  </span>
+                  <div className="flex h-[180px] w-full max-w-[68px] items-end rounded-xl bg-[#FFF9F0] p-1.5">
+                    <div
+                      style={{ height: `${heightPx}px` }}
+                      className="w-full rounded-lg bg-[#008F83] transition-all duration-300"
+                      title={`${bar.day}: ${bar.hadir} dari ${bar.total} anak (${pct}%)`}
+                    />
+                  </div>
+                  <span className="text-xs font-semibold text-[#5A6B8A]">
+                    {bar.day}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Quick Attendance Preview of Scoped Children */}
+          <div className="mt-6 border-t border-[#E6EAF2] pt-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-[#5A6B8A]">
+                Anak di cabang aktif hari ini
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('anak')}
+                className="text-xs font-semibold text-[#173FAD] hover:underline"
+              >
+                Kelola profil anak
+              </button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {scopedChildren.slice(0, 6).map((child) => (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => onOpenChild(child.id)}
+                  className="btn-press flex items-center gap-2 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/60 px-2.5 py-1.5 text-left hover:border-[#173FAD]/40 hover:bg-white"
+                >
+                  <ChildAvatar name={child.fullName} seed={child.id} size="sm" />
+                  <div>
+                    <p className="text-xs font-semibold text-[#16233F]">
+                      {child.nickname}
+                    </p>
+                    <p className="text-[11px] text-[#5A6B8A]">{child.program}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Right Column: Today's Class Activities & Latest Leads */}
+        <div className="space-y-6 lg:col-span-5">
+          <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#16233F]">
+                Jadwal Kegiatan Kelas Hari Ini
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('akademik')}
+                className="text-xs font-semibold text-[#173FAD] hover:underline"
+              >
+                Lihat alur penuh
+              </button>
+            </div>
+
+            <ol className="mt-4 space-y-3">
+              {DAILY_FLOW_SCHEDULE.slice(1, 5).map((slot) => (
+                <li
+                  key={slot.time}
+                  className="flex items-start gap-3 border-b border-[#E6EAF2] pb-3 last:border-b-0 last:pb-0"
+                >
+                  <span className="w-24 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-[#173FAD]">
+                    {slot.time}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[#16233F]">
+                      {slot.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#5A6B8A]">{slot.note}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          {demoRole !== 'guru' && demoRole !== 'staf_keuangan' && (
+            <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-[#16233F]">
+                  Lead Admission Terbaru
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('admission')}
+                  className="text-xs font-semibold text-[#173FAD] hover:underline"
+                >
+                  Buka pipeline
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {scopedLeads.slice(0, 3).map((lead) => (
+                  <div
+                    key={lead.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/50 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#16233F]">
+                        {lead.childName}{' '}
+                        <span className="font-normal text-[#5A6B8A]">
+                          ({lead.ageLabel})
+                        </span>
+                      </p>
+                      <p className="truncate text-xs text-[#5A6B8A]">
+                        {lead.parentName} · {lead.source}
+                      </p>
+                    </div>
+                    <StatusChip
+                      label={
+                        lead.stage === 'lead_baru'
+                          ? 'Lead Baru'
+                          : lead.stage === 'trial_terjadwal'
+                          ? 'Trial'
+                          : lead.stage === 'terdaftar'
+                          ? 'Terdaftar'
+                          : 'Tindak Lanjut'
+                      }
+                      tone={lead.stage === 'terdaftar' ? 'teal' : 'blue'}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

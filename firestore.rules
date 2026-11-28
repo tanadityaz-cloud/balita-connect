@@ -1,0 +1,710 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny everything unless explicitly matched and verified below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Identity, Format & Ownership Helpers
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'tanadityaz@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() && request.auth.uid == workspaceId;
+    }
+
+    function hasWorkspaceAccess(workspaceId) {
+      return isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isProgram(val) {
+      return val in ['Toddler', 'Playgroup', 'TK A', 'TK B'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Schema Validators
+    // -------------------------------------------------------------------------
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'organizationName',
+          'activeBranchId',
+          'seeded',
+          'ailsaProvider'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'ownerEmail',
+          'organizationName',
+          'activeBranchId',
+          'seeded',
+          'ailsaProvider',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid == workspaceId
+        && isOptStr(data, 'ownerEmail', 254)
+        && isStr(data.organizationName, 1, 160)
+        && isStr(data.activeBranchId, 1, 64)
+        && data.seeded is bool
+        && data.ailsaProvider in ['Gemini', 'DeepSeek', 'Claude', 'OpenAI', 'Kustom']
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidChild(data, workspaceId, childId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'fullName',
+          'nickname',
+          'gender',
+          'birthDate',
+          'ageLabel',
+          'program',
+          'status',
+          'attendanceToday',
+          'enrolledDate',
+          'guardian',
+          'health',
+          'documents'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'fullName',
+          'nickname',
+          'gender',
+          'birthDate',
+          'ageLabel',
+          'program',
+          'status',
+          'attendanceToday',
+          'enrolledDate',
+          'guardian',
+          'health',
+          'documents'
+        ])
+        && data.id == childId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.fullName, 1, 120)
+        && isStr(data.nickname, 1, 60)
+        && data.gender in ['L', 'P']
+        && isStr(data.birthDate, 1, 32)
+        && isStr(data.ageLabel, 1, 40)
+        && isProgram(data.program)
+        && data.status in ['Aktif', 'Cuti', 'Lulus']
+        && data.attendanceToday in ['Hadir', 'Izin', 'Sakit']
+        && isStr(data.enrolledDate, 1, 32)
+        && data.guardian is map
+        && data.health is map
+        && data.documents is list
+        && data.documents.size() <= 20;
+    }
+
+    function isValidLead(data, workspaceId, leadId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childName',
+          'ageLabel',
+          'targetProgram',
+          'parentName',
+          'parentPhone',
+          'source',
+          'stage',
+          'followupDate',
+          'notes'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childName',
+          'ageLabel',
+          'targetProgram',
+          'parentName',
+          'parentPhone',
+          'source',
+          'stage',
+          'followupDate',
+          'notes',
+          'convertedChildId'
+        ])
+        && data.id == leadId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.childName, 1, 120)
+        && isStr(data.ageLabel, 1, 40)
+        && isProgram(data.targetProgram)
+        && isStr(data.parentName, 1, 120)
+        && isStr(data.parentPhone, 1, 40)
+        && isStr(data.source, 1, 60)
+        && data.stage in ['lead_baru', 'trial_terjadwal', 'tindak_lanjut', 'terdaftar', 'tidak_lanjut']
+        && isStr(data.followupDate, 1, 32)
+        && isStr(data.notes, 0, 600)
+        && isOptStr(data, 'convertedChildId', 128);
+    }
+
+    function isValidDailyReport(data, workspaceId, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childId',
+          'date',
+          'facilitatorId',
+          'status',
+          'hasStarredApparatus',
+          'photoCount',
+          'activities',
+          'photos',
+          'condition',
+          'homeActivityId',
+          'homeActivityTitle',
+          'homeActivityGuide'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childId',
+          'date',
+          'facilitatorId',
+          'status',
+          'hasStarredApparatus',
+          'photoCount',
+          'activities',
+          'photos',
+          'condition',
+          'homeActivityId',
+          'homeActivityTitle',
+          'homeActivityGuide',
+          'reviewerNote',
+          'reviewedBy',
+          'publishedAt'
+        ])
+        && data.id == reportId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.childId, 1, 128)
+        && isStr(data.date, 1, 32)
+        && isStr(data.facilitatorId, 0, 128)
+        && data.status in ['draft', 'menunggu_review', 'revisi', 'published']
+        && data.hasStarredApparatus is bool
+        && data.photoCount is number
+        && data.photoCount >= 0
+        && data.photoCount <= 20
+        && data.activities is list
+        && data.activities.size() <= 30
+        && data.photos is list
+        && data.photos.size() <= 20
+        && data.photoCount == data.photos.size()
+        && data.condition is map
+        && isStr(data.homeActivityId, 0, 64)
+        && isStr(data.homeActivityTitle, 0, 240)
+        && isStr(data.homeActivityGuide, 0, 600)
+        && isOptStr(data, 'reviewerNote', 600)
+        && isOptStr(data, 'reviewedBy', 120)
+        && isOptStr(data, 'publishedAt', 64)
+        // PRD Publish Gate: cannot publish without facilitator, starred apparatus, >= 1 activity, and >= 1 photo
+        && (
+          data.status != 'published'
+          || (
+            data.facilitatorId.size() >= 1
+            && data.hasStarredApparatus == true
+            && data.activities.size() >= 1
+            && data.photoCount >= 1
+          )
+        );
+    }
+
+    function isValidInvoice(data, workspaceId, invoiceId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'invoiceNumber',
+          'branchId',
+          'childId',
+          'program',
+          'period',
+          'amount',
+          'dueDate',
+          'status'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'invoiceNumber',
+          'branchId',
+          'childId',
+          'program',
+          'period',
+          'amount',
+          'dueDate',
+          'status',
+          'paidAt',
+          'paymentMethod',
+          'receiptNumber'
+        ])
+        && data.id == invoiceId
+        && data.ownerUid == workspaceId
+        && isStr(data.invoiceNumber, 1, 64)
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.childId, 1, 128)
+        && isProgram(data.program)
+        && isStr(data.period, 1, 60)
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && isStr(data.dueDate, 1, 32)
+        && data.status in ['menunggu', 'terkonfirmasi', 'lunas', 'gagal']
+        && isOptStr(data, 'paidAt', 32)
+        && isOptStr(data, 'paymentMethod', 80)
+        && isOptStr(data, 'receiptNumber', 64);
+    }
+
+    function isValidCashBookEntry(data, workspaceId, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'date',
+          'type',
+          'sourceType',
+          'description',
+          'amount',
+          'reference'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'date',
+          'type',
+          'sourceType',
+          'description',
+          'amount',
+          'reference'
+        ])
+        && data.id == entryId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.date, 1, 32)
+        && data.type in ['masuk', 'keluar']
+        // PRD Cash Book CHECK constraint: strict sourceType allowlist
+        && data.sourceType in ['manual', 'tagihan', 'spp_massal', 'nota', 'payroll', 'konfirmasi_online']
+        && isStr(data.description, 1, 300)
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 500000000
+        && isStr(data.reference, 1, 80);
+    }
+
+    function isValidAnecdotalNote(data, workspaceId, noteId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childId',
+          'date',
+          'context',
+          'observedBehavior',
+          'teacherInterpretation',
+          'paudAspect',
+          'authorName'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'childId',
+          'date',
+          'context',
+          'observedBehavior',
+          'teacherInterpretation',
+          'paudAspect',
+          'authorName'
+        ])
+        && data.id == noteId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.childId, 1, 128)
+        && isStr(data.date, 1, 32)
+        && isStr(data.context, 1, 160)
+        && isStr(data.observedBehavior, 1, 1000)
+        && isStr(data.teacherInterpretation, 0, 1000)
+        && isStr(data.paudAspect, 1, 80)
+        && isStr(data.authorName, 1, 120);
+    }
+
+    function isValidLeaveRequest(data, workspaceId, leaveId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'staffId',
+          'type',
+          'dateRange',
+          'days',
+          'reason',
+          'status'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'staffId',
+          'type',
+          'dateRange',
+          'days',
+          'reason',
+          'status'
+        ])
+        && data.id == leaveId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.staffId, 1, 64)
+        && data.type in ['Cuti Tahunan', 'Izin Keluarga', 'Sakit']
+        && isStr(data.dateRange, 1, 80)
+        && data.days is number
+        && data.days >= 1
+        && data.days <= 90
+        && isStr(data.reason, 1, 400)
+        && data.status in ['Menunggu', 'Disetujui', 'Ditolak'];
+    }
+
+    function isValidParentMessage(data, workspaceId, messageId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'childId',
+          'sender',
+          'senderName',
+          'timestamp',
+          'text'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'childId',
+          'sender',
+          'senderName',
+          'timestamp',
+          'text'
+        ])
+        && data.id == messageId
+        && data.ownerUid == workspaceId
+        && isStr(data.childId, 1, 128)
+        && data.sender in ['orang_tua', 'sekolah']
+        && isStr(data.senderName, 1, 120)
+        && isStr(data.timestamp, 1, 40)
+        && isStr(data.text, 1, 1000);
+    }
+
+    function isValidSchoolEvent(data, workspaceId, eventId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'title',
+          'date',
+          'time',
+          'location',
+          'description',
+          'rsvpStatus'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'title',
+          'date',
+          'time',
+          'location',
+          'description',
+          'rsvpStatus'
+        ])
+        && data.id == eventId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.title, 1, 180)
+        && isStr(data.date, 1, 32)
+        && isStr(data.time, 1, 60)
+        && isStr(data.location, 1, 180)
+        && isStr(data.description, 0, 600)
+        && data.rsvpStatus in ['belum', 'hadir', 'tidak_hadir'];
+    }
+
+    function isValidKnowledgeEntry(data, workspaceId, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'title',
+          'category',
+          'status',
+          'keywords',
+          'content',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'title',
+          'category',
+          'status',
+          'keywords',
+          'content',
+          'updatedAt',
+          'approvedBy'
+        ])
+        && data.id == entryId
+        && data.ownerUid == workspaceId
+        && isStr(data.title, 1, 180)
+        && data.category in ['Biaya', 'Program', 'Trial', 'Pendaftaran', 'Operasional', 'Layanan']
+        && data.status in ['aktif', 'menunggu_persetujuan']
+        && data.keywords is list
+        && data.keywords.size() <= 25
+        && isStr(data.content, 1, 2000)
+        && isStr(data.updatedAt, 1, 32)
+        && isOptStr(data, 'approvedBy', 120);
+    }
+
+    // -------------------------------------------------------------------------
+    // Workspace Root & Subcollections
+    // -------------------------------------------------------------------------
+    match /workspaces/{workspaceId} {
+      allow get: if hasWorkspaceAccess(workspaceId);
+      allow list: if isAdmin();
+      allow create: if hasWorkspaceAccess(workspaceId)
+        && isValidWorkspace(request.resource.data, workspaceId);
+      allow update: if hasWorkspaceAccess(workspaceId)
+        && isValidWorkspace(request.resource.data, workspaceId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'organizationName',
+          'activeBranchId',
+          'seeded',
+          'ailsaProvider',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin();
+
+      match /children/{childId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(childId)
+          && isValidChild(request.resource.data, workspaceId, childId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(childId)
+          && isValidChild(request.resource.data, workspaceId, childId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'branchId',
+            'fullName',
+            'nickname',
+            'gender',
+            'birthDate',
+            'ageLabel',
+            'program',
+            'status',
+            'attendanceToday',
+            'guardian',
+            'health',
+            'documents'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /leads/{leadId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(leadId)
+          && isValidLead(request.resource.data, workspaceId, leadId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(leadId)
+          && isValidLead(request.resource.data, workspaceId, leadId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'branchId',
+            'childName',
+            'ageLabel',
+            'targetProgram',
+            'parentName',
+            'parentPhone',
+            'source',
+            'stage',
+            'followupDate',
+            'notes',
+            'convertedChildId'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /reports/{reportId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(reportId)
+          && isValidDailyReport(request.resource.data, workspaceId, reportId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(reportId)
+          && isValidDailyReport(request.resource.data, workspaceId, reportId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'date',
+            'facilitatorId',
+            'status',
+            'hasStarredApparatus',
+            'photoCount',
+            'activities',
+            'photos',
+            'condition',
+            'homeActivityId',
+            'homeActivityTitle',
+            'homeActivityGuide',
+            'reviewerNote',
+            'reviewedBy',
+            'publishedAt'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(invoiceId)
+          && isValidInvoice(request.resource.data, workspaceId, invoiceId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(invoiceId)
+          && (resource.data.status != 'lunas' || isAdmin())
+          && isValidInvoice(request.resource.data, workspaceId, invoiceId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'paidAt',
+            'paymentMethod',
+            'receiptNumber'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /cashBook/{entryId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(entryId)
+          && isValidCashBookEntry(request.resource.data, workspaceId, entryId);
+        allow update: if isAdmin()
+          && isValidId(entryId)
+          && isValidCashBookEntry(request.resource.data, workspaceId, entryId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'description',
+            'reference'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /anecdotalNotes/{noteId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(noteId)
+          && isValidAnecdotalNote(request.resource.data, workspaceId, noteId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(noteId)
+          && isValidAnecdotalNote(request.resource.data, workspaceId, noteId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'context',
+            'observedBehavior',
+            'teacherInterpretation',
+            'paudAspect'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /leaveRequests/{leaveId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(leaveId)
+          && isValidLeaveRequest(request.resource.data, workspaceId, leaveId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(leaveId)
+          && isValidLeaveRequest(request.resource.data, workspaceId, leaveId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'reason'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /parentMessages/{messageId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(messageId)
+          && isValidParentMessage(request.resource.data, workspaceId, messageId);
+        allow update: if false;
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /events/{eventId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(eventId)
+          && isValidSchoolEvent(request.resource.data, workspaceId, eventId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(eventId)
+          && isValidSchoolEvent(request.resource.data, workspaceId, eventId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'rsvpStatus'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /knowledgeBase/{entryId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(entryId)
+          && isValidKnowledgeEntry(request.resource.data, workspaceId, entryId);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidId(entryId)
+          && isValidKnowledgeEntry(request.resource.data, workspaceId, entryId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title',
+            'category',
+            'status',
+            'keywords',
+            'content',
+            'updatedAt',
+            'approvedBy'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+    }
+  }
+}

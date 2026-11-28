@@ -1,0 +1,601 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  CreditCard,
+  FileDown,
+  Layers,
+  Printer,
+} from 'lucide-react';
+import {
+  OnlinePaymentModal,
+  type VerifiedOnlineSettlement,
+} from '@/components/online-payment-modal';
+import {
+  EmptyState,
+  Modal,
+  StatusChip,
+  getInvoiceStatusMeta,
+} from '@/components/ui-primitives';
+import { cn, formatRupiah, formatShortDate } from '@/lib/utils';
+import type {
+  Branch,
+  CashBookEntry,
+  CashBookSourceType,
+  Child,
+  Invoice,
+  InvoiceStatus,
+  ProgramLevel,
+} from '@/lib/types';
+
+interface FinanceViewProps {
+  activeBranchId: string;
+  branches: Branch[];
+  invoices: Invoice[];
+  cashBook: CashBookEntry[];
+  childrenList: Child[];
+  onConfirmPayment: (invoiceId: string) => void;
+  onCompleteOnlinePayment: (settlement: VerifiedOnlineSettlement) => Promise<void>;
+  onGenerateBulkSpp: (program: ProgramLevel, period: string, amount: number) => void;
+}
+
+const VALID_CASH_SOURCES: CashBookSourceType[] = [
+  'manual',
+  'tagihan',
+  'spp_massal',
+  'nota',
+  'payroll',
+  'konfirmasi_online',
+];
+
+const DEFAULT_TUITION_BY_PROGRAM: Record<ProgramLevel, number> = {
+  Toddler: 1650000,
+  Playgroup: 1850000,
+  'TK A': 2100000,
+  'TK B': 2250000,
+};
+
+export function FinanceView({
+  activeBranchId,
+  branches,
+  invoices,
+  cashBook,
+  childrenList,
+  onConfirmPayment,
+  onCompleteOnlinePayment,
+  onGenerateBulkSpp,
+}: FinanceViewProps) {
+  const [statusFilter, setStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
+  const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
+  const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkProgram, setBulkProgram] = useState<ProgramLevel>('Playgroup');
+  const [bulkPeriod, setBulkPeriod] = useState('Desember 2026');
+  const [bulkAmount, setBulkAmount] = useState(DEFAULT_TUITION_BY_PROGRAM.Playgroup);
+
+  const scopedInvoices = useMemo(
+    () =>
+      invoices.filter((inv) => {
+        const branchOk = activeBranchId === 'all' || inv.branchId === activeBranchId;
+        const statusOk = statusFilter === 'semua' || inv.status === statusFilter;
+        return branchOk && statusOk;
+      }),
+    [invoices, activeBranchId, statusFilter]
+  );
+
+  const allBranchInvoices = useMemo(
+    () =>
+      invoices.filter(
+        (inv) => activeBranchId === 'all' || inv.branchId === activeBranchId
+      ),
+    [invoices, activeBranchId]
+  );
+
+  const scopedCashBook = useMemo(
+    () =>
+      cashBook.filter(
+        (entry) =>
+          (activeBranchId === 'all' || entry.branchId === activeBranchId) &&
+          VALID_CASH_SOURCES.includes(entry.sourceType)
+      ),
+    [cashBook, activeBranchId]
+  );
+
+  const totalLunas = allBranchInvoices
+    .filter((i) => i.status === 'lunas')
+    .reduce((s, i) => s + i.amount, 0);
+  const totalMenunggu = allBranchInvoices
+    .filter((i) => i.status === 'menunggu' || i.status === 'gagal')
+    .reduce((s, i) => s + i.amount, 0);
+  const totalTerkonfirmasi = allBranchInvoices
+    .filter((i) => i.status === 'terkonfirmasi')
+    .reduce((s, i) => s + i.amount, 0);
+
+  const eligibleBulkCount = childrenList.filter(
+    (c) =>
+      c.status === 'Aktif' &&
+      c.program === bulkProgram &&
+      (activeBranchId === 'all' || c.branchId === activeBranchId)
+  ).length;
+
+  const handleBulkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onGenerateBulkSpp(bulkProgram, bulkPeriod.trim() || 'Desember 2026', bulkAmount);
+    setBulkModalOpen(false);
+  };
+
+  const receiptChild = receiptInvoice
+    ? childrenList.find((c) => c.id === receiptInvoice.childId)
+    : null;
+  const receiptBranch = receiptInvoice
+    ? branches.find((b) => b.id === receiptInvoice.branchId)
+    : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Varied Summary Strip */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <div className="rounded-[20px] border border-[#BCE9D7] bg-[#F2FBF7] p-6 md:col-span-5">
+          <p className="text-xs font-semibold text-[#0E4D45]">
+            Total SPP Lunas
+          </p>
+          <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-[#16233F]">
+            {formatRupiah(totalLunas)}
+          </p>
+          <p className="mt-1.5 text-xs text-[#5A6B8A]">
+            {allBranchInvoices.filter((i) => i.status === 'lunas').length} tagihan sudah tercatat masuk ke Buku Kas.
+          </p>
+        </div>
+
+        <div className="rounded-[20px] border border-[#E6EAF2] bg-white p-6 md:col-span-4">
+          <p className="text-xs font-semibold text-[#5A6B8A]">
+            Menunggu / Gagal Bayar
+          </p>
+          <p className="mt-2 font-display text-2xl font-extrabold tabular-nums text-[#B3261E]">
+            {formatRupiah(totalMenunggu)}
+          </p>
+          <p className="mt-1.5 text-xs text-[#5A6B8A]">
+            {allBranchInvoices.filter((i) => i.status === 'menunggu' || i.status === 'gagal').length}{' '}
+            tagihan perlu penagihan atau verifikasi ulang.
+          </p>
+        </div>
+
+        <div className="rounded-[20px] border border-[#E6EAF2] bg-white p-6 md:col-span-3">
+          <p className="text-xs font-semibold text-[#5A6B8A]">
+            Perlu Konfirmasi Staf
+          </p>
+          <p className="mt-2 font-display text-2xl font-extrabold tabular-nums text-[#173FAD]">
+            {formatRupiah(totalTerkonfirmasi)}
+          </p>
+          <p className="mt-1.5 text-xs text-[#5A6B8A]">
+            Bukti transfer diterima, menunggu pencatatan lunas.
+          </p>
+        </div>
+      </div>
+
+      {/* Action Toolbar */}
+      <div className="flex flex-col gap-4 rounded-[20px] border border-[#E6EAF2] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'semua', label: 'Semua' },
+              { id: 'menunggu', label: 'Belum Lunas' },
+              { id: 'terkonfirmasi', label: 'Terkonfirmasi' },
+              { id: 'lunas', label: 'Lunas' },
+              { id: 'gagal', label: 'Gagal' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setStatusFilter(f.id)}
+              className={cn(
+                'btn-press min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors',
+                statusFilter === f.id
+                  ? 'bg-[#173FAD] text-white'
+                  : 'border border-[#E6EAF2] bg-white text-[#5A6B8A] hover:text-[#16233F]'
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setBulkModalOpen(true)}
+          className="btn-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#173FAD] px-4 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] whitespace-nowrap"
+        >
+          <Layers className="h-4 w-4" />
+          Buat Tagihan Massal
+        </button>
+      </div>
+
+      {/* Invoices Table (Desktop) + Stacked Cards (Mobile) */}
+      {scopedInvoices.length === 0 ? (
+        <EmptyState
+          title="Tidak ada tagihan pada filter ini"
+          description="Pilih status lain atau buat tagihan massal untuk periode berikutnya."
+          actionLabel="Tampilkan Semua Tagihan"
+          onAction={() => setStatusFilter('semua')}
+        />
+      ) : (
+        <>
+          <div className="hidden overflow-hidden rounded-[20px] border border-[#E6EAF2] bg-white md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#E6EAF2] bg-[#FFF9F0]/70 text-xs font-semibold text-[#5A6B8A]">
+                    <th className="px-5 py-3.5">No. Tagihan &amp; Anak</th>
+                    <th className="px-4 py-3.5">Kelas</th>
+                    <th className="px-4 py-3.5">Periode</th>
+                    <th className="px-4 py-3.5 text-right">Jumlah</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6EAF2]">
+                  {scopedInvoices.map((inv) => {
+                    const child = childrenList.find((c) => c.id === inv.childId);
+                    const meta = getInvoiceStatusMeta(inv.status);
+                    return (
+                      <tr key={inv.id} className="hover:bg-[#FFF9F0]/45">
+                        <td className="px-5 py-3.5">
+                          <p className="font-semibold text-[#16233F]">
+                            {child?.fullName || 'Anak'}
+                          </p>
+                          <p className="font-mono text-xs text-[#5A6B8A]">
+                            {inv.invoiceNumber}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-[#16233F]">{inv.program}</td>
+                        <td className="px-4 py-3.5 text-[#5A6B8A]">{inv.period}</td>
+                        <td className="px-4 py-3.5 text-right font-semibold tabular-nums text-[#16233F]">
+                          {formatRupiah(inv.amount)}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusChip label={meta.label} tone={meta.tone} />
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          {inv.status === 'lunas' ? (
+                            <button
+                              type="button"
+                              onClick={() => setReceiptInvoice(inv)}
+                              className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3 py-1.5 text-xs font-semibold text-[#0E4D45] hover:bg-[#DCF4EA]"
+                            >
+                              <FileDown className="h-3.5 w-3.5" />
+                              Unduh Kwitansi
+                            </button>
+                          ) : (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPayingInvoice(inv)}
+                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-1.5 text-xs font-semibold text-[#173FAD] hover:bg-[#dce6fb]"
+                              >
+                                <CreditCard className="h-3.5 w-3.5" />
+                                Bayar Online
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onConfirmPayment(inv.id)}
+                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#00776D]"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Konfirmasi Lunas
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Stacked Cards */}
+          <div className="space-y-3 md:hidden">
+            {scopedInvoices.map((inv) => {
+              const child = childrenList.find((c) => c.id === inv.childId);
+              const meta = getInvoiceStatusMeta(inv.status);
+              return (
+                <article
+                  key={inv.id}
+                  className="rounded-2xl border border-[#E6EAF2] bg-white p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-display text-sm font-bold text-[#16233F]">
+                        {child?.fullName || 'Anak'}
+                      </p>
+                      <p className="text-xs text-[#5A6B8A]">
+                        {inv.program} · {inv.period}
+                      </p>
+                    </div>
+                    <StatusChip label={meta.label} tone={meta.tone} />
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t border-[#E6EAF2] pt-3">
+                    <span className="font-display text-base font-extrabold tabular-nums text-[#16233F]">
+                      {formatRupiah(inv.amount)}
+                    </span>
+                    {inv.status === 'lunas' ? (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptInvoice(inv)}
+                        className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3.5 py-2 text-xs font-semibold text-[#0E4D45]"
+                      >
+                        <FileDown className="h-4 w-4" />
+                        Unduh Kwitansi
+                      </button>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPayingInvoice(inv)}
+                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-2 text-xs font-semibold text-[#173FAD]"
+                        >
+                          <CreditCard className="h-4 w-4" />
+                          Bayar Online
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onConfirmPayment(inv.id)}
+                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3.5 py-2 text-xs font-semibold text-white"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          Konfirmasi Lunas
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Buku Kas Section */}
+      <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-lg font-bold text-[#16233F]">
+              Buku Kas Operasional
+            </h3>
+            <p className="mt-0.5 text-xs text-[#5A6B8A]">
+              Sumber dana dibatasi pada nilai sah sesuai CHECK constraint PRD: manual, tagihan, spp_massal, nota, payroll, konfirmasi_online.
+            </p>
+          </div>
+          <StatusChip label={`${scopedCashBook.length} transaksi`} tone="neutral" />
+        </div>
+
+        <div className="mt-4 divide-y divide-[#E6EAF2]">
+          {scopedCashBook.map((entry) => (
+            <div
+              key={entry.id}
+              className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusChip
+                    label={`sumber: ${entry.sourceType}`}
+                    tone={entry.type === 'masuk' ? 'sage' : 'neutral'}
+                  />
+                  <span className="text-xs text-[#5A6B8A]">
+                    {formatShortDate(entry.date)} · {entry.reference}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm font-medium text-[#16233F]">
+                  {entry.description}
+                </p>
+              </div>
+              <p
+                className={cn(
+                  'shrink-0 font-display text-sm font-bold tabular-nums',
+                  entry.type === 'masuk' ? 'text-[#008F83]' : 'text-[#B3261E]'
+                )}
+              >
+                {entry.type === 'masuk' ? '+' : '-'}{' '}
+                {formatRupiah(entry.amount)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Modal Buat Tagihan Massal */}
+      <Modal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        title="Buat Tagihan SPP Massal"
+        subtitle="Terbitkan tagihan untuk seluruh anak aktif di satu kelas dalam sekali aksi."
+      >
+        <form onSubmit={handleBulkSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="bulk-prog" className="block text-sm font-semibold text-[#16233F]">
+              Pilih Kelas / Program
+            </label>
+            <select
+              id="bulk-prog"
+              value={bulkProgram}
+              onChange={(e) => {
+                const next = e.target.value as ProgramLevel;
+                setBulkProgram(next);
+                setBulkAmount(DEFAULT_TUITION_BY_PROGRAM[next]);
+              }}
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3.5 text-sm"
+            >
+              <option value="Toddler">Toddler</option>
+              <option value="Playgroup">Playgroup</option>
+              <option value="TK A">TK A</option>
+              <option value="TK B">TK B</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="bulk-period" className="block text-sm font-semibold text-[#16233F]">
+                Periode Tagihan
+              </label>
+              <input
+                id="bulk-period"
+                type="text"
+                value={bulkPeriod}
+                onChange={(e) => setBulkPeriod(e.target.value)}
+                placeholder="Contoh: Desember 2026"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="bulk-amt" className="block text-sm font-semibold text-[#16233F]">
+                Nominal SPP (Rp)
+              </label>
+              <input
+                id="bulk-amt"
+                type="number"
+                min={100000}
+                step={50000}
+                value={bulkAmount}
+                onChange={(e) => setBulkAmount(Number(e.target.value))}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#F2FBF7] p-3.5 text-xs text-[#0E4D45]">
+            Akan membuat <strong>{eligibleBulkCount} tagihan baru</strong> untuk seluruh anak aktif di kelas <strong>{bulkProgram}</strong> dengan nominal {formatRupiah(bulkAmount)} per anak.
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-[#E6EAF2] pt-4">
+            <button
+              type="button"
+              onClick={() => setBulkModalOpen(false)}
+              className="btn-press min-h-[44px] rounded-xl border border-[#E6EAF2] px-4 py-2 text-sm font-semibold text-[#16233F]"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={eligibleBulkCount === 0}
+              className="btn-press min-h-[44px] rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-40"
+            >
+              Terbitkan {eligibleBulkCount} Tagihan
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Kwitansi SPP (Printable) */}
+      <Modal
+        open={Boolean(receiptInvoice)}
+        onClose={() => setReceiptInvoice(null)}
+        title="Kwitansi Pembayaran SPP"
+        subtitle="Bukti resmi pelunasan SPP (Data Contoh)"
+      >
+        {receiptInvoice && (
+          <div className="space-y-5">
+            <div className="print-receipt rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/40 p-6">
+              <div className="flex items-start justify-between border-b border-[#E6EAF2] pb-4">
+                <div>
+                  <p className="font-display text-lg font-extrabold text-[#173FAD]">
+                    {receiptBranch?.name || 'Balita Center Cabang Malang'}
+                  </p>
+                  <p className="text-xs text-[#5A6B8A]">
+                    {receiptBranch?.address}
+                  </p>
+                </div>
+                <StatusChip label="LUNAS" tone="teal" />
+              </div>
+
+              <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Nomor Kwitansi</dt>
+                  <dd className="font-mono font-semibold text-[#16233F]">
+                    {receiptInvoice.receiptNumber || receiptInvoice.invoiceNumber}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Tanggal Pelunasan</dt>
+                  <dd className="font-semibold text-[#16233F]">
+                    {formatShortDate(receiptInvoice.paidAt || '2026-11-27')}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Nama Siswa</dt>
+                  <dd className="font-semibold text-[#16233F]">
+                    {receiptChild?.fullName} ({receiptInvoice.program})
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Wali Murid</dt>
+                  <dd className="font-semibold text-[#16233F]">
+                    {receiptChild?.guardian.name}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Periode Pembayaran</dt>
+                  <dd className="font-semibold text-[#16233F]">
+                    SPP Bulanan · {receiptInvoice.period}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#5A6B8A]">Metode Pencatatan</dt>
+                  <dd className="font-semibold text-[#16233F]">
+                    {receiptInvoice.paymentMethod || 'Konfirmasi Staf Keuangan'}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="mt-5 flex items-center justify-between rounded-xl bg-white p-4 border border-[#E6EAF2]">
+                <span className="text-sm font-semibold text-[#5A6B8A]">
+                  Total Diterima
+                </span>
+                <span className="font-display text-xl font-extrabold tabular-nums text-[#173FAD]">
+                  {formatRupiah(receiptInvoice.amount)}
+                </span>
+              </div>
+
+              <p className="mt-4 text-[11px] text-[#5A6B8A]">
+                Kwitansi ini diterbitkan otomatis dari sistem Balita Center (Prototipe Data Contoh) setelah pembayaran dikonfirmasi staf keuangan.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setReceiptInvoice(null)}
+                className="btn-press min-h-[44px] rounded-xl border border-[#E6EAF2] px-4 py-2 text-sm font-semibold text-[#16233F]"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A]"
+              >
+                <Printer className="h-4 w-4" />
+                Cetak Kwitansi
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Pembayaran Online SPP */}
+      <OnlinePaymentModal
+        invoice={payingInvoice}
+        childName={
+          payingInvoice
+            ? childrenList.find((c) => c.id === payingInvoice.childId)
+                ?.fullName || 'Siswa'
+            : ''
+        }
+        onClose={() => setPayingInvoice(null)}
+        onSettled={onCompleteOnlinePayment}
+      />
+    </div>
+  );
+}
