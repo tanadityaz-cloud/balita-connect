@@ -53,7 +53,8 @@ type ConnectSection =
   | 'dokumen';
 
 interface BalitaConnectViewProps {
-  childData: Child; // Strictly 1 child scoped for parent isolation!
+  demoMode: boolean;
+  childData: Child | null; // Strictly 1 child scoped for parent isolation (null when empty operational mode)
   publishedReports: DailyReport[]; // Strictly published reports for this 1 child!
   screening?: DevelopmentalScreening;
   anecdotalNotes: AnecdotalNote[];
@@ -64,6 +65,7 @@ interface BalitaConnectViewProps {
   onSendMessage: (text: string) => void;
   onUpdateRsvp: (eventId: string, status: 'hadir' | 'tidak_hadir') => void;
   onCompleteOnlinePayment: (settlement: VerifiedOnlineSettlement) => Promise<void>;
+  onOpenSettings?: () => void;
 }
 
 const CONNECT_TABS: {
@@ -83,6 +85,7 @@ const CONNECT_TABS: {
 ];
 
 export function BalitaConnectView({
+  demoMode,
   childData,
   publishedReports,
   screening,
@@ -94,6 +97,7 @@ export function BalitaConnectView({
   onSendMessage,
   onUpdateRsvp,
   onCompleteOnlinePayment,
+  onOpenSettings,
 }: BalitaConnectViewProps) {
   const [section, setSection] = useState<ConnectSection>('beranda');
   const [messageInput, setMessageInput] = useState('');
@@ -101,6 +105,33 @@ export function BalitaConnectView({
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
 
   const latestReport = publishedReports[0] || null;
+
+  if (!childData) {
+    return (
+      <section className="mx-auto max-w-xl rounded-[20px] border border-[#E6EAF2] bg-white p-8 text-center">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F2FBF7] text-[#008F83]">
+          <Lock className="h-6 w-6" />
+        </span>
+        <h2 className="mt-4 font-display text-lg font-bold text-[#16233F]">
+          Belum Ada Data Anak Terhubung di Balita Connect
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#5A6B8A]">
+          {demoMode
+            ? 'Data contoh sedang dimuat atau belum memiliki siswa.'
+            : 'Mode Demo sedang mati dan belum ada data anak terdaftar di ruang kerja operasional. Daftarkan anak terlebih dahulu melalui akun staf, atau nyalakan Mode Demo di Pengaturan untuk melihat pratinjau portal orang tua.'}
+        </p>
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="btn-press mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white hover:bg-[#102C7A]"
+          >
+            Buka Pengaturan
+          </button>
+        )}
+      </section>
+    );
+  }
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,7 +190,7 @@ export function BalitaConnectView({
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-medium text-[#BCE9D7]">
-                  Balita Connect · Cabang Malang
+                  Balita Connect · {childData.program}
                 </p>
                 <p className="font-display text-base font-bold">
                   {childData.fullName}

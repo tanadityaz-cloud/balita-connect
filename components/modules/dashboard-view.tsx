@@ -4,9 +4,12 @@ import React from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
+  Baby,
+  Building2,
   CalendarClock,
   ClipboardCheck,
   FileText,
+  FlaskConical,
   UserPlus,
   Wallet,
 } from 'lucide-react';
@@ -14,6 +17,11 @@ import {
   ChildAvatar,
   StatusChip,
 } from '@/components/ui-primitives';
+import {
+  canViewAllBranches,
+  hasPermission,
+  PERMISSIONS,
+} from '@/lib/rbac';
 import {
   DAILY_FLOW_SCHEDULE,
   WEEKLY_ATTENDANCE_DATA,
@@ -35,6 +43,7 @@ import type {
 } from '@/lib/types';
 
 interface DashboardViewProps {
+  demoMode: boolean;
   demoRole: DemoRole;
   activeBranchId: string;
   branches: Branch[];
@@ -46,6 +55,7 @@ interface DashboardViewProps {
   onNavigate: (section: NavSectionId) => void;
   onCreateDailyReport: () => void;
   onOpenChild: (childId: string) => void;
+  onToggleDemoMode?: (next: boolean) => void;
 }
 
 const noopSubscribe = () => () => {};
@@ -59,6 +69,7 @@ function useHydrationSafeGreeting() {
 }
 
 export function DashboardView({
+  demoMode,
   demoRole,
   activeBranchId,
   branches,
@@ -70,10 +81,17 @@ export function DashboardView({
   onNavigate,
   onCreateDailyReport,
   onOpenChild,
+  onToggleDemoMode,
 }: DashboardViewProps) {
-  const isAllBranches = demoRole === 'owner' && activeBranchId === 'all';
+  const isAllBranches = canViewAllBranches(demoRole) && activeBranchId === 'all';
   const activeBranch =
     branches.find((b) => b.id === activeBranchId) || branches[0];
+  const isCleanEmptyWorkspace =
+    !demoMode &&
+    childrenList.length === 0 &&
+    leads.length === 0 &&
+    invoices.length === 0 &&
+    reports.length === 0;
 
   // Role-aware & branch-aware scoping (Guru focuses on Toddler & Playgroup)
   const scopedChildren = childrenList.filter((c) => {
@@ -138,22 +156,32 @@ export function DashboardView({
 
   const newLeads = scopedLeads.filter((l) => l.stage === 'lead_baru');
 
-  // Weekly attendance bars computed cleanly from consistent data
-  const weeklySeries = isAllBranches
-    ? ['Sen', 'Sel', 'Rab', 'Kam', 'Jum'].map((day, idx) => {
-        const hadir = branches.reduce(
-          (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.hadir || 0),
-          0
-        );
-        const total = branches.reduce(
-          (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.total || 0),
-          0
-        );
-        return { day, hadir, total };
-      })
-    : (WEEKLY_ATTENDANCE_DATA[activeBranch.id] ||
-        WEEKLY_ATTENDANCE_DATA['cabang-malang']).map((row, idx) =>
-        idx === 4 ? { ...row, hadir: presentToday, total: Math.max(activeChildrenCount, 1) } : row
+  // Weekly attendance bars: ONLY use WEEKLY_ATTENDANCE_DATA when Mode Demo is explicitly active!
+  const weeklySeries = demoMode
+    ? isAllBranches
+      ? ['Sen', 'Sel', 'Rab', 'Kam', 'Jum'].map((day, idx) => {
+          const hadir = branches.reduce(
+            (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.hadir || 0),
+            0
+          );
+          const total = branches.reduce(
+            (sum, b) => sum + (WEEKLY_ATTENDANCE_DATA[b.id]?.[idx]?.total || 0),
+            0
+          );
+          return { day, hadir, total };
+        })
+      : (
+          (activeBranch && WEEKLY_ATTENDANCE_DATA[activeBranch.id]) ||
+          WEEKLY_ATTENDANCE_DATA['cabang-malang']
+        ).map((row, idx) =>
+          idx === 4
+            ? { ...row, hadir: presentToday, total: Math.max(activeChildrenCount, 1) }
+            : row
+        )
+    : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum'].map((day, idx) =>
+        idx === 4
+          ? { day, hadir: presentToday, total: activeChildrenCount }
+          : { day, hadir: 0, total: 0 }
       );
 
   const maxWeeklyTotal = Math.max(...weeklySeries.map((w) => w.total), 1);
@@ -283,9 +311,11 @@ export function DashboardView({
               <span>{formatIndonesianDate('2026-11-27')}</span>
               <span aria-hidden="true">·</span>
               <span>
-                {isAllBranches
-                  ? 'Konsolidasi 3 Cabang (Malang, Batu, Surabaya)'
-                  : activeBranch.name}
+                {branches.length === 0
+                  ? 'Mode Operasional · Belum ada cabang terdaftar'
+                  : isAllBranches
+                  ? `Konsolidasi ${branches.length} Cabang (${branches.map((b) => b.city).join(', ')})`
+                  : activeBranch?.name || 'Belum ada cabang terdaftar'}
               </span>
             </div>
 
@@ -294,7 +324,9 @@ export function DashboardView({
             </h2>
 
             <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#E4ECFD] sm:text-[15px]">
-              {summaryLine}
+              {isCleanEmptyWorkspace
+                ? 'Ruang kerja operasional Anda dimulai bersih tanpa data contoh. Ikuti panduan memulai di bawah untuk menambahkan cabang dan siswa pertama, atau nyalakan Mode Demo di Pengaturan.'
+                : summaryLine}
             </p>
           </div>
 
@@ -372,6 +404,127 @@ export function DashboardView({
           </div>
         </section>
       </div>
+
+      {/* Getting-Started Guide when Operational Mode starts cleanly at zero */}
+      {isCleanEmptyWorkspace && (
+        <section
+          aria-label="Panduan memulai ruang kerja operasional"
+          className="rounded-[20px] border border-[#BCE9D7] bg-white p-6"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusChip label="Mode Asli · Mulai dari Nol" tone="teal" />
+                <span className="text-xs font-medium text-[#5A6B8A]">
+                  Data tersimpan ke Cloud Firestore
+                </span>
+              </div>
+              <h3 className="mt-2 font-display text-lg font-bold text-[#16233F]">
+                Panduan Memulai Balita Center
+              </h3>
+              <p className="mt-1 text-sm text-[#5A6B8A]">
+                Seluruh metrik menampilkan angka 0 karena Mode Demo sedang mati dan belum ada data operasional yang dicatat. Pilih langkah pertama di bawah ini:
+              </p>
+            </div>
+            {onToggleDemoMode && (
+              <button
+                type="button"
+                onClick={() => onToggleDemoMode(true)}
+                className="btn-press inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[#D97706] bg-[#FFF9E6] px-4 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+              >
+                <FlaskConical className="h-4 w-4" />
+                Aktifkan Mode Demo (Lihat Data Contoh)
+              </button>
+            )}
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('cabang')}
+              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
+            >
+              <div>
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#173FAD] border border-[#E6EAF2]">
+                  <Building2 className="h-4 w-4" />
+                </span>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
+                  1. Tambah Cabang Pertama
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
+                  Buat profil sekolah, alamat, dan kepala cabang aktif.
+                </p>
+              </div>
+              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
+                Buka menu Cabang <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('anak')}
+              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
+            >
+              <div>
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#008F83] border border-[#E6EAF2]">
+                  <Baby className="h-4 w-4" />
+                </span>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
+                  2. Daftarkan Anak Pertama
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
+                  Catat biodata anak, kelas Montessori, alergi, dan kontak wali.
+                </p>
+              </div>
+              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
+                Buka menu Anak <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('admission')}
+              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
+            >
+              <div>
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#173FAD] border border-[#E6EAF2]">
+                  <UserPlus className="h-4 w-4" />
+                </span>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
+                  3. Catat Lead Admission
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
+                  Masukkan calon siswa baru dan jadwalkan sesi trial kelas.
+                </p>
+              </div>
+              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
+                Buka Admission <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('pengaturan')}
+              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#D97706] hover:bg-white"
+            >
+              <div>
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#B45309] border border-[#E6EAF2]">
+                  <FlaskConical className="h-4 w-4" />
+                </span>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
+                  4. Coba Mode Demo
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
+                  Ingin melihat seluruh 30 modul terisi contoh? Nyalakan saklar Mode Demo di Pengaturan.
+                </p>
+              </div>
+              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#B45309]">
+                Buka Pengaturan <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Row 2: Varied-Size Metric Cards Following Importance (NOT 4 identical boxes) */}
       <section aria-label="Ringkasan operasional" className="grid grid-cols-1 gap-5 md:grid-cols-12">
@@ -484,8 +637,8 @@ export function DashboardView({
         </motion.div>
       </section>
 
-      {/* Owner Multi-Branch Consolidation Strip (only for Owner role) */}
-      {demoRole === 'owner' && (
+      {/* Multi-Branch Consolidation Strip (Super Admin / Owner) */}
+      {canViewAllBranches(demoRole) && (
         <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -493,12 +646,25 @@ export function DashboardView({
                 Konsolidasi Jaringan Cabang
               </h3>
               <p className="text-xs text-[#5A6B8A]">
-                Perbandingan jumlah anak aktif dan pelunasan SPP per cabang (Data Contoh).
+                Perbandingan jumlah anak aktif dan pelunasan SPP per cabang ({demoMode ? 'Data Contoh' : 'Data Operasional'}).
               </p>
             </div>
-            <StatusChip label="Mode Owner · 3 Cabang" tone="blue" />
+            <StatusChip label={`Lintas Cabang · ${branches.length} Cabang`} tone="blue" />
           </div>
 
+          {branches.length === 0 ? (
+            <div className="mt-4 rounded-2xl border border-dashed border-[#CBD5E1] bg-[#FFF9F0]/55 p-6 text-center text-xs text-[#5A6B8A]">
+              Belum ada cabang terdaftar. Tambahkan cabang pertama di menu{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('cabang')}
+                className="font-semibold text-[#173FAD] hover:underline"
+              >
+                Cabang
+              </button>
+              .
+            </div>
+          ) : (
           <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
             {branches.map((branch) => {
               const bKids = childrenList.filter((c) => c.branchId === branch.id);
@@ -537,6 +703,7 @@ export function DashboardView({
               );
             })}
           </div>
+          )}
         </section>
       )}
 
@@ -550,7 +717,11 @@ export function DashboardView({
                 Berapa anak yang hadir minggu ini?
               </h3>
               <p className="mt-0.5 text-xs text-[#5A6B8A]">
-                Rekap kehadiran Senin sampai Jumat ({isAllBranches ? 'Semua Cabang' : activeBranch.shortName})
+                Rekap kehadiran Senin sampai Jumat (
+                {isAllBranches
+                  ? 'Semua Cabang'
+                  : activeBranch?.shortName || 'Belum ada cabang'}
+                )
               </p>
             </div>
             <span className="text-xs font-semibold tabular-nums text-[#008F83]">
@@ -560,8 +731,12 @@ export function DashboardView({
 
           <div className="mt-8 grid grid-cols-5 items-end gap-3 sm:gap-5">
             {weeklySeries.map((bar) => {
-              const pct = Math.round((bar.hadir / Math.max(bar.total, 1)) * 100);
-              const heightPx = Math.max(24, Math.round((bar.hadir / maxWeeklyTotal) * 168));
+              const pct =
+                bar.total > 0 ? Math.round((bar.hadir / bar.total) * 100) : 0;
+              const heightPx =
+                bar.hadir === 0
+                  ? 6
+                  : Math.max(24, Math.round((bar.hadir / maxWeeklyTotal) * 168));
               return (
                 <div key={bar.day} className="flex flex-col items-center gap-2">
                   <span className="text-xs font-bold tabular-nums text-[#16233F]">
@@ -570,7 +745,11 @@ export function DashboardView({
                   <div className="flex h-[180px] w-full max-w-[68px] items-end rounded-xl bg-[#FFF9F0] p-1.5">
                     <div
                       style={{ height: `${heightPx}px` }}
-                      className="w-full rounded-lg bg-[#008F83] transition-all duration-300"
+                      className={
+                        bar.hadir === 0
+                          ? 'w-full rounded-lg bg-[#D9E2EC] transition-all duration-300'
+                          : 'w-full rounded-lg bg-[#008F83] transition-all duration-300'
+                      }
                       title={`${bar.day}: ${bar.hadir} dari ${bar.total} anak (${pct}%)`}
                     />
                   </div>
@@ -596,24 +775,30 @@ export function DashboardView({
                 Kelola profil anak
               </button>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {scopedChildren.slice(0, 6).map((child) => (
-                <button
-                  key={child.id}
-                  type="button"
-                  onClick={() => onOpenChild(child.id)}
-                  className="btn-press flex items-center gap-2 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/60 px-2.5 py-1.5 text-left hover:border-[#173FAD]/40 hover:bg-white"
-                >
-                  <ChildAvatar name={child.fullName} seed={child.id} size="sm" />
-                  <div>
-                    <p className="text-xs font-semibold text-[#16233F]">
-                      {child.nickname}
-                    </p>
-                    <p className="text-[11px] text-[#5A6B8A]">{child.program}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
+            {scopedChildren.length === 0 ? (
+              <p className="mt-3 rounded-xl border border-dashed border-[#E6EAF2] bg-[#FFF9F0]/50 px-3.5 py-3 text-xs text-[#5A6B8A]">
+                Belum ada anak terdaftar. Daftarkan anak pertama di menu Anak untuk mulai mencatat absensi harian.
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {scopedChildren.slice(0, 6).map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    onClick={() => onOpenChild(child.id)}
+                    className="btn-press flex items-center gap-2 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/60 px-2.5 py-1.5 text-left hover:border-[#173FAD]/40 hover:bg-white"
+                  >
+                    <ChildAvatar name={child.fullName} seed={child.id} size="sm" />
+                    <div>
+                      <p className="text-xs font-semibold text-[#16233F]">
+                        {child.nickname}
+                      </p>
+                      <p className="text-[11px] text-[#5A6B8A]">{child.program}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 
@@ -653,7 +838,7 @@ export function DashboardView({
             </ol>
           </section>
 
-          {demoRole !== 'guru' && demoRole !== 'staf_keuangan' && (
+          {hasPermission(demoRole, PERMISSIONS.ADMISSION_MANAGE) && (
             <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-base font-bold text-[#16233F]">
@@ -669,36 +854,42 @@ export function DashboardView({
               </div>
 
               <div className="mt-4 space-y-3">
-                {scopedLeads.slice(0, 3).map((lead) => (
-                  <div
-                    key={lead.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/50 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#16233F]">
-                        {lead.childName}{' '}
-                        <span className="font-normal text-[#5A6B8A]">
-                          ({lead.ageLabel})
-                        </span>
-                      </p>
-                      <p className="truncate text-xs text-[#5A6B8A]">
-                        {lead.parentName} · {lead.source}
-                      </p>
+                {scopedLeads.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#E6EAF2] bg-[#FFF9F0]/50 px-3.5 py-4 text-center text-xs text-[#5A6B8A]">
+                    Belum ada lead admission tercatat.
+                  </p>
+                ) : (
+                  scopedLeads.slice(0, 3).map((lead) => (
+                    <div
+                      key={lead.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/50 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#16233F]">
+                          {lead.childName}{' '}
+                          <span className="font-normal text-[#5A6B8A]">
+                            ({lead.ageLabel})
+                          </span>
+                        </p>
+                        <p className="truncate text-xs text-[#5A6B8A]">
+                          {lead.parentName} · {lead.source}
+                        </p>
+                      </div>
+                      <StatusChip
+                        label={
+                          lead.stage === 'lead_baru'
+                            ? 'Lead Baru'
+                            : lead.stage === 'trial_terjadwal'
+                            ? 'Trial'
+                            : lead.stage === 'terdaftar'
+                            ? 'Terdaftar'
+                            : 'Tindak Lanjut'
+                        }
+                        tone={lead.stage === 'terdaftar' ? 'teal' : 'blue'}
+                      />
                     </div>
-                    <StatusChip
-                      label={
-                        lead.stage === 'lead_baru'
-                          ? 'Lead Baru'
-                          : lead.stage === 'trial_terjadwal'
-                          ? 'Trial'
-                          : lead.stage === 'terdaftar'
-                          ? 'Terdaftar'
-                          : 'Tindak Lanjut'
-                      }
-                      tone={lead.stage === 'terdaftar' ? 'teal' : 'blue'}
-                    />
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </section>
           )}

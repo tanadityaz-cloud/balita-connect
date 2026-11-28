@@ -1,10 +1,16 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { isSafeOutboundWebhookUrl, runAilsaServerBrain } from '@/lib/ailsa-server';
-import { INITIAL_KNOWLEDGE_BASE } from '@/lib/seed-data';
+import {
+  AilsaConfigError,
+  isSafeOutboundWebhookUrl,
+  runAilsaServerBrain,
+} from '@/lib/ailsa-server';
 import type { KnowledgeEntry } from '@/lib/types';
 
-function verifyBearerSecret(authHeader: string | null, expectedSecret: string): boolean {
+function verifyBearerSecret(
+  authHeader: string | null,
+  expectedSecret: string
+): boolean {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const provided = authHeader.slice('Bearer '.length).trim();
   const a = Buffer.from(provided, 'utf8');
@@ -39,8 +45,6 @@ export async function POST(req: NextRequest) {
       Boolean(expectedSecret) &&
       expectedSecret !== 'CHANGE_ME_OPENWA_WEBHOOK_SECRET';
 
-    // When a production webhook secret is configured, require Bearer verification unless explicitly local UI test header is absent?
-    // Enforce strictly whenever OPENWA_WEBHOOK_SECRET is configured!
     if (isSecretActive) {
       const authHeader = req.headers.get('authorization');
       if (!verifyBearerSecret(authHeader, expectedSecret)) {
@@ -62,6 +66,18 @@ export async function POST(req: NextRequest) {
       typeof payload?.pushName === 'string'
         ? payload.pushName.trim().slice(0, 80)
         : 'Calon Wali Murid';
+    const branchName =
+      typeof payload?.branchName === 'string'
+        ? payload.branchName.trim().slice(0, 120)
+        : '';
+    const workspaceId =
+      typeof payload?.workspaceId === 'string'
+        ? payload.workspaceId.trim()
+        : undefined;
+    const activeProvider =
+      typeof payload?.activeProvider === 'string'
+        ? payload.activeProvider
+        : 'Gemini';
 
     if (!messageBody || messageBody.length > 1000) {
       return NextResponse.json(
@@ -71,13 +87,15 @@ export async function POST(req: NextRequest) {
     }
 
     const knowledgeBase: KnowledgeEntry[] = Array.isArray(payload?.knowledgeBase)
-      ? payload.knowledgeBase.slice(0, 50)
-      : INITIAL_KNOWLEDGE_BASE;
+      ? payload.knowledgeBase.slice(0, 80)
+      : [];
 
     const result = await runAilsaServerBrain({
       query: messageBody,
       knowledgeBase,
-      activeProvider: 'Gemini',
+      branchName,
+      workspaceId,
+      activeProvider,
     });
 
     let forwardedToOpenwa = false;
@@ -107,17 +125,24 @@ export async function POST(req: NextRequest) {
       ok: true,
       from,
       pushName,
+      branchName: branchName || 'Balita Center',
       reply: result.reply,
       process: result.process,
       forwardedToOpenwa,
       receivedAt: new Date().toISOString(),
     });
   } catch (error) {
+    if (error instanceof AilsaConfigError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.statusCode }
+      );
+    }
     const msg =
       error instanceof Error
         ? error.message
         : 'Gagal memproses webhook OpenWA Ailsa.';
-    const status = msg.includes('GEMINI_API_KEY') ? 503 : 500;
+    const status = msg.includes('Kunci API') || msg.includes('GEMINI_API_KEY') ? 503 : 500;
     return NextResponse.json({ error: msg }, { status });
   }
 }

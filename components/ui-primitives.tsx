@@ -86,15 +86,17 @@ export function getAttendanceTone(status: string): StatusTone {
 export function ChildAvatar({
   name,
   seed,
+  gender,
   size = 'md',
   className,
 }: {
   name: string;
   seed?: string;
+  gender?: 'L' | 'P';
   size?: 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }) {
-  const tone = getChildAvatarTone(seed || name);
+  const tone = getChildAvatarTone(seed || `${name}-${gender || ''}`);
   const sizeClass = {
     sm: 'h-9 w-9 text-xs',
     md: 'h-11 w-11 text-sm',
@@ -123,7 +125,8 @@ export function Modal({
   title,
   subtitle,
   children,
-  maxWidthClass = 'max-w-2xl',
+  maxWidthClass,
+  size = 'md',
 }: {
   open: boolean;
   onClose: () => void;
@@ -131,7 +134,10 @@ export function Modal({
   subtitle?: string;
   children: React.ReactNode;
   maxWidthClass?: string;
+  size?: 'md' | 'lg';
 }) {
+  const resolvedMaxWidth =
+    maxWidthClass || (size === 'lg' ? 'max-w-3xl' : 'max-w-2xl');
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -165,7 +171,7 @@ export function Modal({
             transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
             className={cn(
               'relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[20px] border border-[#E6EAF2] bg-white shadow-[0_24px_60px_rgba(22,35,63,0.18)]',
-              maxWidthClass
+              resolvedMaxWidth
             )}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#E6EAF2] px-6 py-5">
@@ -195,36 +201,54 @@ export function Modal({
 }
 
 export function EmptyState({
+  icon: Icon,
   title,
   description,
   actionLabel,
   onAction,
+  action,
 }: {
+  icon?: React.ComponentType<{ className?: string }>;
   title: string;
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  action?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D3DCEB] bg-white px-6 py-12 text-center">
-      <div
-        aria-hidden="true"
-        className="mb-4 flex items-end gap-1.5 rounded-xl bg-[#FFF9F0] px-4 py-3"
-      >
-        <span className="h-3 w-3 rounded-[4px] bg-[#BCE9D7]" />
-        <span className="h-5 w-3 rounded-[4px] bg-[#008F83]" />
-        <span className="h-7 w-3 rounded-[4px] bg-[#173FAD]" />
-      </div>
+      {Icon ? (
+        <div
+          aria-hidden="true"
+          className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FFF9F0] text-[#173FAD]"
+        >
+          <Icon className="h-6 w-6" />
+        </div>
+      ) : (
+        <div
+          aria-hidden="true"
+          className="mb-4 flex items-end gap-1.5 rounded-xl bg-[#FFF9F0] px-4 py-3"
+        >
+          <span className="h-3 w-3 rounded-[4px] bg-[#BCE9D7]" />
+          <span className="h-5 w-3 rounded-[4px] bg-[#008F83]" />
+          <span className="h-7 w-3 rounded-[4px] bg-[#173FAD]" />
+        </div>
+      )}
       <h3 className="font-display text-base font-bold text-[#16233F]">{title}</h3>
       <p className="mt-1.5 max-w-md text-sm text-[#5A6B8A]">{description}</p>
-      {actionLabel && onAction && (
-        <button
-          type="button"
-          onClick={onAction}
-          className="btn-press mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#173FAD] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#102C7A]"
-        >
-          {actionLabel}
-        </button>
+      {action ? (
+        <div className="mt-5">{action}</div>
+      ) : (
+        actionLabel &&
+        onAction && (
+          <button
+            type="button"
+            onClick={onAction}
+            className="btn-press mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#173FAD] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#102C7A]"
+          >
+            {actionLabel}
+          </button>
+        )
       )}
     </div>
   );

@@ -20,7 +20,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified()
-        && request.auth.token.email == 'tanadityaz@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'tanadityaz@gmail.com';
     }
 
     function isValidId(id) {
@@ -67,7 +68,12 @@ service cloud.firestore {
           'organizationName',
           'activeBranchId',
           'seeded',
+          'demoMode',
           'ailsaProvider',
+          'llmBaseUrl',
+          'llmModel',
+          'llmKeyMasked',
+          'llmHasCustomKey',
           'createdAt',
           'updatedAt'
         ])
@@ -76,7 +82,12 @@ service cloud.firestore {
         && isStr(data.organizationName, 1, 160)
         && isStr(data.activeBranchId, 1, 64)
         && data.seeded is bool
+        && (!('demoMode' in data) || data.demoMode is bool)
         && data.ailsaProvider in ['Gemini', 'DeepSeek', 'Claude', 'OpenAI', 'Kustom']
+        && isOptStr(data, 'llmBaseUrl', 260)
+        && isOptStr(data, 'llmModel', 120)
+        && isOptStr(data, 'llmKeyMasked', 64)
+        && (!('llmHasCustomKey' in data) || data.llmHasCustomKey is bool)
         && isOptStr(data, 'createdAt', 64)
         && isOptStr(data, 'updatedAt', 64);
     }
@@ -240,7 +251,7 @@ service cloud.firestore {
         && isOptStr(data, 'reviewerNote', 600)
         && isOptStr(data, 'reviewedBy', 120)
         && isOptStr(data, 'publishedAt', 64)
-        // PRD Publish Gate: cannot publish without facilitator, starred apparatus, >= 1 activity, and >= 1 photo
+        // PRD Publish Gate: cannot publish without facilitator, starred apparatus, >= 1 activity, >= 1 photo, and publishedAt stamp
         && (
           data.status != 'published'
           || (
@@ -248,6 +259,8 @@ service cloud.firestore {
             && data.hasStarredApparatus == true
             && data.activities.size() >= 1
             && data.photoCount >= 1
+            && 'publishedAt' in data
+            && isStr(data.publishedAt, 1, 64)
           )
         );
     }
@@ -294,7 +307,19 @@ service cloud.firestore {
         && data.status in ['menunggu', 'terkonfirmasi', 'lunas', 'gagal']
         && isOptStr(data, 'paidAt', 32)
         && isOptStr(data, 'paymentMethod', 80)
-        && isOptStr(data, 'receiptNumber', 64);
+        && isOptStr(data, 'receiptNumber', 64)
+        // PRD Settlement Invariant: transitioning to lunas requires receiptNumber, paidAt, and paymentMethod
+        && (
+          data.status != 'lunas'
+          || (
+            'receiptNumber' in data
+            && isStr(data.receiptNumber, 3, 64)
+            && 'paidAt' in data
+            && isStr(data.paidAt, 4, 32)
+            && 'paymentMethod' in data
+            && isStr(data.paymentMethod, 2, 80)
+          )
+        );
     }
 
     function isValidCashBookEntry(data, workspaceId, entryId) {
@@ -503,6 +528,89 @@ service cloud.firestore {
         && isOptStr(data, 'approvedBy', 120);
     }
 
+    function isValidModuleKey(moduleKey) {
+      return moduleKey in [
+        'materials',
+        'talents',
+        'screenings',
+        'reportCards',
+        'announcements',
+        'letters',
+        'rules',
+        'feedbacks',
+        'reflections',
+        'points',
+        'branches',
+        'staffUsers',
+        'auditLogs'
+      ];
+    }
+
+    function isValidModuleData(data, workspaceId, moduleKey) {
+      return data.keys().hasAll(['ownerUid', 'moduleKey', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'moduleKey', 'items', 'updatedAt'])
+        && data.ownerUid == workspaceId
+        && data.moduleKey == moduleKey
+        && isValidModuleKey(moduleKey)
+        && data.items is list
+        && data.items.size() <= 200
+        && isStr(data.updatedAt, 1, 64);
+    }
+
+    function isValidAuditLog(data, workspaceId, logId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'branchId',
+          'timestamp',
+          'actorName',
+          'actorRole',
+          'module',
+          'action',
+          'targetLabel',
+          'detail',
+          'isChildDataAccess'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'branchId',
+          'timestamp',
+          'isoTimestamp',
+          'actorName',
+          'actorRole',
+          'module',
+          'action',
+          'entityType',
+          'entityId',
+          'targetLabel',
+          'detail',
+          'beforeSummary',
+          'afterSummary',
+          'changes',
+          'isChildDataAccess',
+          'verifiedByServer'
+        ])
+        && data.id == logId
+        && data.ownerUid == workspaceId
+        && isStr(data.branchId, 1, 64)
+        && isStr(data.timestamp, 1, 64)
+        && isOptStr(data, 'isoTimestamp', 64)
+        && isStr(data.actorName, 1, 120)
+        && isStr(data.actorRole, 1, 80)
+        && isStr(data.module, 1, 60)
+        && data.action in ['Buat', 'Ubah', 'Setujui', 'Terbitkan', 'Akses Data Anak', 'Hapus', 'Ditolak RBAC']
+        && (!('entityType' in data) || data.entityType in ['anak', 'tagihan', 'laporan_harian', 'buku_kas', 'sistem'])
+        && isOptStr(data, 'entityId', 128)
+        && isStr(data.targetLabel, 1, 180)
+        && isStr(data.detail, 1, 500)
+        && isOptStr(data, 'beforeSummary', 360)
+        && isOptStr(data, 'afterSummary', 360)
+        && (!('changes' in data) || (data.changes is list && data.changes.size() <= 20))
+        && data.isChildDataAccess is bool
+        && (!('verifiedByServer' in data) || data.verifiedByServer is bool);
+    }
+
     // -------------------------------------------------------------------------
     // Workspace Root & Subcollections
     // -------------------------------------------------------------------------
@@ -517,7 +625,12 @@ service cloud.firestore {
           'organizationName',
           'activeBranchId',
           'seeded',
+          'demoMode',
           'ailsaProvider',
+          'llmBaseUrl',
+          'llmModel',
+          'llmKeyMasked',
+          'llmHasCustomKey',
           'updatedAt'
         ]);
       allow delete: if isAdmin();
@@ -681,6 +794,11 @@ service cloud.firestore {
           && isValidId(eventId)
           && isValidSchoolEvent(request.resource.data, workspaceId, eventId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title',
+            'date',
+            'time',
+            'location',
+            'description',
             'rsvpStatus'
           ]);
         allow delete: if hasWorkspaceAccess(workspaceId);
@@ -702,6 +820,29 @@ service cloud.firestore {
             'content',
             'updatedAt',
             'approvedBy'
+          ]);
+        allow delete: if hasWorkspaceAccess(workspaceId);
+      }
+
+      match /auditLogs/{logId} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidId(logId)
+          && isValidAuditLog(request.resource.data, workspaceId, logId);
+        allow update, delete: if false;
+      }
+
+      match /moduleData/{moduleKey} {
+        allow get, list: if hasWorkspaceAccess(workspaceId);
+        allow create: if hasWorkspaceAccess(workspaceId)
+          && isValidModuleKey(moduleKey)
+          && isValidModuleData(request.resource.data, workspaceId, moduleKey);
+        allow update: if hasWorkspaceAccess(workspaceId)
+          && isValidModuleKey(moduleKey)
+          && isValidModuleData(request.resource.data, workspaceId, moduleKey)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'items',
+            'updatedAt'
           ]);
         allow delete: if hasWorkspaceAccess(workspaceId);
       }

@@ -23,6 +23,7 @@ import type {
 } from '@/lib/types';
 
 interface AcademicViewProps {
+  demoMode: boolean;
   materials: TeachingMaterial[];
   anecdotalNotes: AnecdotalNote[];
   screenings: DevelopmentalScreening[];
@@ -80,6 +81,7 @@ const AREA_METADATA: {
 ];
 
 export function AcademicView({
+  demoMode,
   materials,
   anecdotalNotes,
   screenings,
@@ -96,7 +98,7 @@ export function AcademicView({
   // Add anecdotal note modal
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteForm, setNoteForm] = useState({
-    childId: childrenList[0]?.id || 'anak-1',
+    childId: childrenList[0]?.id || '',
     context: 'Masa Kerja Montessori',
     observedBehavior: '',
     teacherInterpretation: '',
@@ -254,44 +256,50 @@ export function AcademicView({
               Aktivitas laporan harian mengambil bahan ajar dari katalog yang terpetakan ke siklus belajar cabang.
             </p>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-              {INITIAL_CYCLES.map((cycle) => (
-                <div
-                  key={cycle.id}
-                  className={cn(
-                    'rounded-2xl border p-4',
-                    cycle.status === 'Aktif'
-                      ? 'border-[#BCE9D7] bg-[#F2FBF7]'
-                      : 'border-[#E6EAF2] bg-[#FFF9F0]/45'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#5A6B8A]">
-                      {cycle.period}
-                    </span>
-                    <StatusChip
-                      label={cycle.status}
-                      tone={
-                        cycle.status === 'Aktif'
-                          ? 'teal'
-                          : cycle.status === 'Berikutnya'
-                          ? 'blue'
-                          : 'neutral'
-                      }
-                    />
+            {!demoMode ? (
+              <div className="mt-4 rounded-2xl border border-dashed border-[#CBD5E1] bg-[#FFF9F0]/55 p-5 text-center text-xs text-[#5A6B8A]">
+                Belum ada siklus belajar aktif pada Mode Operasional. Tambahkan katalog di menu Bahan Ajar atau aktifkan Mode Demo di Pengaturan untuk melihat contoh siklus belajar.
+              </div>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+                {INITIAL_CYCLES.map((cycle) => (
+                  <div
+                    key={cycle.id}
+                    className={cn(
+                      'rounded-2xl border p-4',
+                      cycle.status === 'Aktif'
+                        ? 'border-[#BCE9D7] bg-[#F2FBF7]'
+                        : 'border-[#E6EAF2] bg-[#FFF9F0]/45'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#5A6B8A]">
+                        {cycle.period}
+                      </span>
+                      <StatusChip
+                        label={cycle.status}
+                        tone={
+                          cycle.status === 'Aktif'
+                            ? 'teal'
+                            : cycle.status === 'Berikutnya'
+                            ? 'blue'
+                            : 'neutral'
+                        }
+                      />
+                    </div>
+                    <h3 className="mt-2 font-display text-base font-bold text-[#16233F]">
+                      Tema: {cycle.theme}
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#5A6B8A]">
+                      {cycle.focusSummary}
+                    </p>
+                    <p className="mt-3 text-xs font-semibold text-[#173FAD] tabular-nums">
+                      {cycle.materialCount} bahan ajar terhubung
+                    </p>
                   </div>
-                  <h3 className="mt-2 font-display text-base font-bold text-[#16233F]">
-                    Tema: {cycle.theme}
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#5A6B8A]">
-                    {cycle.focusSummary}
-                  </p>
-                  <p className="mt-3 text-xs font-semibold text-[#173FAD] tabular-nums">
-                    {cycle.materialCount} bahan ajar terhubung
-                  </p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Katalog Bahan Ajar + Alur Hari Anak */}

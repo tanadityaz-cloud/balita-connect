@@ -25,6 +25,7 @@ import {
   HOME_ACTIVITY_CATALOG,
   SAMPLE_REPORT_PHOTOS,
 } from '@/lib/seed-data';
+import { hasPermission, PERMISSIONS } from '@/lib/rbac';
 import { cn, formatShortDate } from '@/lib/utils';
 import type {
   Child,
@@ -37,6 +38,15 @@ import type {
   TeachingMaterial,
 } from '@/lib/types';
 
+import type { PublishRequirementFailure } from '@/lib/server-rules';
+
+export interface SaveReportResult {
+  ok: boolean;
+  error?: string;
+  unmetRequirements?: PublishRequirementFailure[];
+  report?: DailyReport;
+}
+
 interface DailyReportsViewProps {
   demoRole: DemoRole;
   activeBranchId: string;
@@ -46,7 +56,7 @@ interface DailyReportsViewProps {
   materials: TeachingMaterial[];
   openCreateDirectly: boolean;
   onConsumeOpenCreate: () => void;
-  onSaveReport: (report: DailyReport, message: string) => void;
+  onSaveReport: (report: DailyReport, message: string) => Promise<SaveReportResult>;
 }
 
 const STATUS_FILTERS: { id: 'semua' | ReportStatus; label: string }[] = [
@@ -132,6 +142,11 @@ export function DailyReportsView({
   const [showRevisionBox, setShowRevisionBox] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [savingReport, setSavingReport] = useState(false);
+  const [serverRejection, setServerRejection] = useState<{
+    error: string;
+    unmetRequirements: PublishRequirementFailure[];
+  } | null>(null);
 
   const scopedChildren = useMemo(
     () =>
@@ -192,12 +207,14 @@ export function DailyReportsView({
     );
     setShowRevisionBox(false);
     setRevisionNoteInput('');
+    setServerRejection(null);
   };
 
   const openExistingReport = (rep: DailyReport) => {
     setEditingReport(structuredClone(rep));
     setRevisionNoteInput(rep.reviewerNote || '');
     setShowRevisionBox(false);
+    setServerRejection(null);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -246,7 +263,7 @@ export function DailyReportsView({
     }
   };
 
-  const canReview = demoRole === 'kepala_sekolah' || demoRole === 'owner';
+  const canReview = hasPermission(demoRole, PERMISSIONS.DAILY_REPORTS_APPROVE);
 
   // 2-Column 7-Step Editor & Review Screen
   if (editingReport) {
@@ -300,19 +317,34 @@ export function DailyReportsView({
       );
     };
 
-    const handleSaveWithStatus = (
+    const handleSaveWithStatus = async (
       nextStatus: ReportStatus,
       toastText: string,
       extraPatch?: Partial<DailyReport>
     ) => {
-      const updated: DailyReport = {
-        ...editingReport,
-        status: nextStatus,
-        ...extraPatch,
-      };
-      onSaveReport(updated, toastText);
-      setEditingReport(updated);
-      setShowRevisionBox(false);
+      setServerRejection(null);
+      setSavingReport(true);
+      try {
+        const updated: DailyReport = {
+          ...editingReport,
+          status: nextStatus,
+          ...extraPatch,
+        };
+        const result = await onSaveReport(updated, toastText);
+        if (!result.ok) {
+          setServerRejection({
+            error:
+              result.error ||
+              'Server menolak penyimpanan laporan harian.',
+            unmetRequirements: result.unmetRequirements || [],
+          });
+          return;
+        }
+        setEditingReport(result.report || updated);
+        setShowRevisionBox(false);
+      } finally {
+        setSavingReport(false);
+      }
     };
 
     return (
@@ -1005,10 +1037,35 @@ export function DailyReportsView({
                 ))}
               </ul>
 
-              {!checklist.canPublish && (
+              {!checklist.canPublish && !serverRejection && (
                 <div className="mt-3 rounded-xl bg-[#FFF9F0] p-3 text-xs leading-relaxed text-[#92400E]">
-                  <strong>Tombol Terbitkan dinonaktifkan:</strong>{' '}
-                  {checklist.missing.join('; ')}. Lengkapi bagian di sebelah kiri agar laporan dapat diterbitkan.
+                  <strong>Pratinjau syarat belum lengkap:</strong>{' '}
+                  {checklist.missing.join('; ')}. Jika Anda menekan Terbitkan sekarang, server dan aturan Firestore akan menolak dan mengembalikan daftar syarat yang belum terpenuhi.
+                </div>
+              )}
+
+              {serverRejection && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-2xl border border-[#F6C5C0] bg-[#FDECEA] p-3.5 text-xs text-[#B3261E]"
+                >
+                  <div className="flex items-start gap-2">
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <p className="font-bold">
+                        Ditolak Server: {serverRejection.error}
+                      </p>
+                      {serverRejection.unmetRequirements.length > 0 && (
+                        <ul className="mt-2 list-disc space-y-1 pl-4 text-[#8D1E18]">
+                          {serverRejection.unmetRequirements.map((req) => (
+                            <li key={req.code}>
+                              <strong>{req.label}:</strong> {req.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1016,22 +1073,32 @@ export function DailyReportsView({
               <div className="mt-4 space-y-2.5">
                 <button
                   type="button"
-                  disabled={!checklist.canPublish}
+                  disabled={savingReport}
                   onClick={() =>
-                    handleSaveWithStatus(
+                    void handleSaveWithStatus(
                       'published',
                       `Laporan ${selectedChild?.nickname || ''} resmi terbit dan kini tampil di Balita Connect.`,
                       {
                         reviewedBy: 'Ibu Rini Rahmawati, S.Pd',
-                        publishedAt: '27 Nov 2026 · Baru saja',
                         reviewerNote: undefined,
                       }
                     )
                   }
-                  className="btn-press flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#008F83] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#00776D] disabled:cursor-not-allowed disabled:bg-[#C6D2E3] disabled:text-[#5A6B8A]"
+                  className={cn(
+                    'btn-press flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-60',
+                    checklist.canPublish
+                      ? 'bg-[#008F83] hover:bg-[#00776D]'
+                      : 'bg-[#5A6B8A] hover:bg-[#465672]'
+                  )}
                 >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Terbitkan ke Balita Connect
+                  {savingReport ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  {savingReport
+                    ? 'Memvalidasi Syarat Terbit di Server...'
+                    : 'Terbitkan ke Balita Connect'}
                 </button>
 
                 {canReview && (

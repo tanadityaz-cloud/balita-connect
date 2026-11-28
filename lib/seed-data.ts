@@ -19,6 +19,7 @@ import type {
   StaffMember,
   TeachingMaterial,
 } from './types';
+import { getRbacRoleSummaryList } from './rbac';
 
 // Local inline SVG classroom documentation illustrations (zero external URL dependencies, zero broken images)
 function createSamplePhotoUri(title: string, subtitle: string, accent: string, bg: string): string {
@@ -1675,18 +1676,7 @@ export const INITIAL_KNOWLEDGE_BASE: KnowledgeEntry[] = [
   },
 ];
 
-export const RBAC_ROLES_PRD: RbacRoleSpec[] = [
-  { key: 'super_admin', label: 'Super Admin', who: 'Pengelola platform (RotaLogic)', coreAccess: 'Seluruh organisasi, konfigurasi sistem, dan seluruh cabang', permissionCount: 23 },
-  { key: 'owner', label: 'Owner', who: 'Pemilik jaringan sekolah', coreAccess: 'Semua cabang, laporan investor, keuangan konsolidasi', permissionCount: 21 },
-  { key: 'investor', label: 'Investor', who: 'Investor jaringan', coreAccess: 'Dasbor dan laporan investor (baca-saja)', permissionCount: 4 },
-  { key: 'branch_manager', label: 'Branch Manager', who: 'Manajer cabang', coreAccess: 'Operasional satu cabang penuh', permissionCount: 18 },
-  { key: 'kepala_sekolah', label: 'Kepala Sekolah', who: 'Kepala sekolah cabang', coreAccess: 'Akademik, review & publish laporan harian, persetujuan cuti SDM', permissionCount: 15 },
-  { key: 'koordinator_akademik', label: 'Koordinator Akademik', who: 'Koordinator kurikulum', coreAccess: 'Siklus belajar, katalog bahan ajar, rapor, skrining perkembangan', permissionCount: 11 },
-  { key: 'guru', label: 'Guru / Fasilitator', who: 'Guru kelas Montessori', coreAccess: 'Data anak kelasnya, daily report, anekdotal, absensi harian', permissionCount: 8 },
-  { key: 'staf_keuangan', label: 'Staf Keuangan', who: 'Staf administrasi keuangan', coreAccess: 'Tagihan SPP, pembayaran, buku kas, kwitansi, payroll', permissionCount: 9 },
-  { key: 'staf_hr', label: 'Staf SDM (HR)', who: 'Staf sumber daya manusia', coreAccess: 'Data staf, kehadiran staf, pengajuan cuti, rekrutmen', permissionCount: 8 },
-  { key: 'orang_tua', label: 'Orang Tua / Wali', who: 'Wali murid terdaftar', coreAccess: 'Balita Connect: khusus data anaknya sendiri saja', permissionCount: 5 },
-];
+export const RBAC_ROLES_PRD: RbacRoleSpec[] = getRbacRoleSummaryList();
 
 export const WEEKLY_ATTENDANCE_DATA: Record<
   string,

@@ -1,8 +1,13 @@
 export type DemoRole =
+  | 'super_admin'
   | 'owner'
+  | 'investor'
+  | 'branch_manager'
   | 'kepala_sekolah'
+  | 'koordinator_akademik'
   | 'guru'
   | 'staf_keuangan'
+  | 'staf_hr'
   | 'orang_tua';
 
 export type NavSectionId =
@@ -11,9 +16,29 @@ export type NavSectionId =
   | 'admission'
   | 'daily-reports'
   | 'akademik'
+  | 'bahan-ajar'
+  | 'anekdotal'
+  | 'minat-bakat'
+  | 'skrining'
+  | 'rapor'
+  | 'absensi'
+  | 'kalender'
+  | 'event'
   | 'keuangan'
   | 'sdm'
   | 'balita-connect'
+  | 'komunikasi'
+  | 'surat'
+  | 'peraturan'
+  | 'masukan'
+  | 'refleksi'
+  | 'papan-poin'
+  | 'portal-guru'
+  | 'laporan'
+  | 'investor'
+  | 'cabang'
+  | 'pengguna'
+  | 'audit'
   | 'ailsa'
   | 'pengaturan';
 
@@ -25,6 +50,14 @@ export type MontessoriArea =
   | 'Bahasa'
   | 'Matematika'
   | 'Budaya dan Alam';
+
+export type PaudAspectName =
+  | 'Nilai Agama & Moral'
+  | 'Fisik-Motorik'
+  | 'Kognitif'
+  | 'Bahasa'
+  | 'Sosial-Emosional'
+  | 'Seni';
 
 export interface Branch {
   id: string;
@@ -190,17 +223,13 @@ export interface AnecdotalNote {
 
 export interface DevelopmentalScreening {
   id: string;
+  branchId?: string;
   childId: string;
   period: string;
+  ageRange?: string;
   assessor: string;
   aspects: {
-    name:
-      | 'Nilai Agama & Moral'
-      | 'Fisik-Motorik'
-      | 'Kognitif'
-      | 'Bahasa'
-      | 'Sosial-Emosional'
-      | 'Seni';
+    name: PaudAspectName;
     status: 'Berkembang Sesuai Harapan' | 'Berkembang Sangat Baik' | 'Perlu Pendampingan';
     note: string;
   }[];
@@ -253,6 +282,7 @@ export interface StaffMember {
   checkInTime: string;
   baseSalary: number;
   email: string;
+  active?: boolean;
 }
 
 export interface LeaveRequest {
@@ -306,14 +336,28 @@ export interface KnowledgeEntry {
   approvedBy?: string;
 }
 
+export interface SchoolLlmConfigPublic {
+  provider: 'DeepSeek' | 'Gemini' | 'Claude' | 'OpenAI' | 'Kustom';
+  baseUrl: string;
+  model: string;
+  apiKeyMasked: string;
+  hasCustomKey: boolean;
+  updatedAt?: string;
+}
+
 export interface AilsaProcessInfo {
+  modelUsed: string;
   intent: string;
   confidence: number;
   guardStatus: 'Lolos' | 'Ditahan';
   citations: string[];
   needsAdmin: boolean;
+  escalated: boolean;
+  escalationReason?: string;
   rejectionReason?: string;
+  conflictingTitles?: string[];
   providerUsed: string;
+  keySource?: 'kunci_sekolah' | 'env_server' | 'pra_pengawal';
 }
 
 export interface AilsaChatMessage {
@@ -339,4 +383,167 @@ export interface NotificationItem {
   time: string;
   targetSection: NavSectionId;
   unread: boolean;
+}
+
+// -----------------------------------------------------------------------------
+// PRD v2.0 Extended Module Entities (20 Standalone Modules)
+// -----------------------------------------------------------------------------
+export interface TalentObservation {
+  id: string;
+  branchId: string;
+  childId: string;
+  date: string;
+  dominantArea: MontessoriArea;
+  interestCategory:
+    | 'Musik & Gerak'
+    | 'Konstruksi & Logika'
+    | 'Bahasa & Cerita'
+    | 'Seni Rupa & Sensorik'
+    | 'Alam & Kepedulian'
+    | 'Kepemimpinan Sosial';
+  chosenApparatus: string;
+  evidence: string;
+  supportSuggestion: string;
+  observerName: string;
+}
+
+export type ReportCardStatus = 'draft' | 'menunggu_persetujuan' | 'terbit';
+
+export interface StudentReportCard {
+  id: string;
+  branchId: string;
+  childId: string;
+  period: string;
+  status: ReportCardStatus;
+  teacherName: string;
+  summaryHighlight: string;
+  milestonesAchieved: string[];
+  aspectNarratives: {
+    aspect: PaudAspectName;
+    narrative: string;
+    level: 'Berkembang Sangat Baik' | 'Berkembang Sesuai Harapan' | 'Perlu Pendampingan';
+  }[];
+  principalNote?: string;
+  approvedBy?: string;
+  publishedAt?: string;
+}
+
+export type LetterTemplateType =
+  | 'Surat Keterangan Aktif'
+  | 'Undangan Konsultasi Rapor'
+  | 'Pemberitahuan Kegiatan Cabang'
+  | 'Konfirmasi Protokol Alergi';
+
+export interface SchoolLetter {
+  id: string;
+  branchId: string;
+  letterNumber: string;
+  templateType: LetterTemplateType;
+  childId?: string;
+  recipientName: string;
+  date: string;
+  subject: string;
+  body: string;
+  signedBy: string;
+  status: 'Draft' | 'Terbit';
+}
+
+export interface SchoolRuleDoc {
+  id: string;
+  branchId: string;
+  code: string;
+  title: string;
+  category: 'Kehadiran' | 'Pembayaran SPP' | 'Kesehatan & Alergi' | 'Penjemputan' | 'Komunikasi';
+  effectiveDate: string;
+  summary: string;
+  content: string;
+  referencedByAilsa: boolean;
+  linkedKnowledgeId?: string;
+}
+
+export type FeedbackStatus = 'Baru' | 'Ditinjau' | 'Ditindaklanjuti' | 'Selesai';
+
+export interface ParentFeedback {
+  id: string;
+  branchId: string;
+  childId: string;
+  parentName: string;
+  date: string;
+  category: 'Akademik' | 'Fasilitas' | 'Camilan & Alergi' | 'Komunikasi' | 'Administrasi';
+  priority: 'Rendah' | 'Sedang' | 'Tinggi';
+  message: string;
+  status: FeedbackStatus;
+  followUpNote?: string;
+  handlerName?: string;
+}
+
+export interface TeacherReflection {
+  id: string;
+  branchId: string;
+  staffId: string;
+  teacherName: string;
+  program: ProgramLevel;
+  periodLabel: string;
+  date: string;
+  wentWell: string;
+  classChallenge: string;
+  environmentAdjustment: string;
+  nextPlan: string;
+  principalFeedback?: string;
+}
+
+export interface ClassPointAward {
+  id: string;
+  branchId: string;
+  childId: string;
+  date: string;
+  valueTag:
+    | 'Grace & Courtesy'
+    | 'Kemandirian'
+    | 'Kerapian Apparatus'
+    | 'Empati Teman'
+    | 'Fokus Kerja';
+  points: number;
+  reason: string;
+  givenBy: string;
+}
+
+export interface AuditFieldChange {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export type AuditEntityType =
+  | 'anak'
+  | 'tagihan'
+  | 'laporan_harian'
+  | 'buku_kas'
+  | 'sistem';
+
+export interface AuditLogEntry {
+  id: string;
+  branchId: string;
+  timestamp: string;
+  isoTimestamp?: string;
+  actorName: string;
+  actorRole: string;
+  module: string;
+  action:
+    | 'Buat'
+    | 'Ubah'
+    | 'Setujui'
+    | 'Terbitkan'
+    | 'Akses Data Anak'
+    | 'Hapus'
+    | 'Ditolak RBAC';
+  entityType?: AuditEntityType;
+  entityId?: string;
+  targetLabel: string;
+  detail: string;
+  beforeSummary?: string;
+  afterSummary?: string;
+  changes?: AuditFieldChange[];
+  isChildDataAccess: boolean;
+  verifiedByServer?: boolean;
 }

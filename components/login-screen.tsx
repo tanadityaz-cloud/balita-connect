@@ -1,215 +1,254 @@
 'use client';
 
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
 import { signInWithPopup } from 'firebase/auth';
+import { motion } from 'motion/react';
 import {
-  AlertCircle,
-  BookOpenCheck,
-  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Database,
   Loader2,
+  Lock,
   ShieldCheck,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '@/lib/firebase';
+import {
+  PERMISSION_SPECS,
+  ROLE_ORDER,
+  ROLE_PERMISSIONS,
+  ROLE_SPECS,
+  TOTAL_ROLE_PERMISSION_MAPPINGS,
+} from '@/lib/rbac';
+import { cn } from '@/lib/utils';
+import type { DemoRole } from '@/lib/types';
 
 interface LoginScreenProps {
-  externalError?: string;
+  selectedRole: DemoRole;
+  onSelectRole: (role: DemoRole) => void;
 }
 
-function mapFirebaseAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: string }).code)
-      : '';
-
-  if (code === 'auth/popup-closed-by-user') {
-    return 'Jendela masuk Google ditutup sebelum selesai. Klik tombol di bawah untuk mencoba lagi.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Peramban memblokir jendela masuk Google. Izinkan pop-up untuk situs ini lalu coba kembali.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Koneksi internet terputus saat menghubungi layanan autentikasi Google.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'Domain aplikasi belum terdaftar di Firebase Auth. Hubungi administrator proyek.';
-  }
-  return 'Gagal masuk dengan akun Google. Silakan coba kembali beberapa saat lagi.';
-}
-
-export function LoginScreen({ externalError }: LoginScreenProps) {
+export function LoginScreen({ selectedRole, onSelectRole }: LoginScreenProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleGoogleLogin = async () => {
+  const activeSpec = ROLE_SPECS[selectedRole];
+  const activePermCount = ROLE_PERMISSIONS[selectedRole].length;
+
+  const handleGoogleSignIn = async () => {
     setError('');
     setLoading(true);
     try {
       await signInWithPopup(auth, googleAuthProvider);
     } catch (err) {
-      setError(mapFirebaseAuthError(err));
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setError('Jendela login Google ditutup sebelum selesai. Klik tombol di bawah untuk mencoba lagi.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Browser memblokir jendela login Google. Izinkan pop-up untuk situs ini lalu coba lagi.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('Domain pratinjau ini belum diotorisasi di Firebase Authentication. Hubungi pengelola sistem.');
+      } else {
+        setError('Gagal masuk dengan Google. Periksa koneksi internet Anda lalu coba kembali.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const visibleError = error || externalError || '';
-
   return (
-    <div className="min-h-screen w-full bg-[#FFF9F0] lg:grid lg:grid-cols-12">
-      {/* Left Brand Panel */}
-      <div className="relative flex flex-col justify-between overflow-hidden bg-[#102C7A] px-6 py-10 text-white sm:px-10 lg:col-span-6 lg:px-14 lg:py-14">
-        {/* Purposeful soft Montessori geometric circles echoing brand palette */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-20 h-72 w-72 rounded-full bg-[#008F83]/22"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-28 right-12 h-80 w-80 rounded-full bg-[#BCE9D7]/12"
-        />
+    <div className="min-h-screen bg-[#FFF9F0] px-4 py-8 sm:px-6 lg:flex lg:items-center lg:justify-center lg:py-12">
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+        className="mx-auto grid w-full max-w-6xl grid-cols-1 overflow-hidden rounded-[24px] border border-[#E6EAF2] bg-white shadow-[0_18px_48px_rgba(22,35,63,0.08)] lg:grid-cols-12"
+      >
+        {/* Brand & RBAC Summary Column */}
+        <div className="flex flex-col justify-between bg-[#102C7A] p-8 text-white sm:p-10 lg:col-span-5">
+          <div>
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#BCE9D7] font-display text-lg font-extrabold text-[#102C7A]">
+                B
+              </span>
+              <div>
+                <p className="font-display text-xl font-bold tracking-tight">
+                  Balita Center
+                </p>
+                <p className="text-xs text-[#BCE9D7]">
+                  Montessori &amp; Childcare Operating System
+                </p>
+              </div>
+            </div>
 
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#BCE9D7] font-display text-lg font-extrabold text-[#102C7A]">
-            B
+            <h1 className="mt-8 font-display text-2xl font-bold leading-snug sm:text-3xl">
+              Sistem operasional terpadu dengan penegakan RBAC 10 peran.
+            </h1>
+
+            <p className="mt-4 text-sm leading-relaxed text-[#D6E1FA]">
+              Setiap peran hanya melihat modul yang diizinkan dan setiap aksi diperiksa langsung pada handler menggunakan {PERMISSION_SPECS.length} konstanta izin dan {TOTAL_ROLE_PERMISSION_MAPPINGS} pemetaan peran-izin.
+            </p>
           </div>
-          <span className="font-display text-xl font-bold tracking-tight text-white">
-            Balita Center
-          </span>
-        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
-          className="relative z-10 my-10 max-w-lg lg:my-0"
-        >
-          <p className="text-sm font-medium text-[#BCE9D7]">
-            Sistem Operasi Montessori &amp; Childcare
-          </p>
-          <h1 className="mt-3 font-display text-3xl font-bold leading-tight tracking-tight text-white [text-wrap:balance] sm:text-4xl">
-            Satu ruang kerja operasional untuk seluruh cabang, dengan laporan harian sebagai inti.
-          </h1>
-
-          <div className="mt-8 space-y-4">
-            <div className="flex items-start gap-3.5 rounded-2xl bg-white/8 p-4">
-              <BookOpenCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#BCE9D7]" />
-              <div>
-                <p className="text-sm font-semibold text-white">
-                  Alur review laporan harian yang terjaga hingga lapisan database
-                </p>
-                <p className="mt-0.5 text-sm leading-relaxed text-[#DCE6FA]">
-                  Laporan baru bisa terbit ke Balita Connect setelah fasilitator, aktivitas apparatus berbintang, dan foto dokumentasi lengkap.
-                </p>
-              </div>
+          <div className="mt-8 space-y-3 border-t border-white/15 pt-6 text-xs text-[#D6E1FA]">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#BCE9D7]" />
+              <span>
+                Autentikasi Google OAuth 2.0 + penegakan RBAC 10 peran di navigasi dan handler aksi.
+              </span>
             </div>
-
-            <div className="flex items-start gap-3.5 rounded-2xl bg-white/8 p-4">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#BCE9D7]" />
-              <div>
-                <p className="text-sm font-semibold text-white">
-                  Kurikulum Montessori, SPP online, dan Buku Kas tersimpan persisten
-                </p>
-                <p className="mt-0.5 text-sm leading-relaxed text-[#DCE6FA]">
-                  Perubahan laporan, status kehadiran, tagihan SPP, dan Bank Pengetahuan Ailsa langsung tersimpan ke Cloud Firestore ruang kerja Anda.
-                </p>
-              </div>
+            <div className="flex items-start gap-2.5">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#BCE9D7]" />
+              <span>
+                Peran Orang Tua terkunci ketat hanya ke Balita Connect untuk data anaknya sendiri.
+              </span>
             </div>
-
-            <div className="flex items-start gap-3.5 rounded-2xl bg-white/8 p-4">
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#BCE9D7]" />
-              <div>
-                <p className="text-sm font-semibold text-white">
-                  Autentikasi Google OAuth 2.0 dan perlindungan data anak
-                </p>
-                <p className="mt-0.5 text-sm leading-relaxed text-[#DCE6FA]">
-                  Setiap ruang kerja terisolasi per akun Google terverifikasi, sementara Ailsa menolak permintaan data pribadi anak melalui pra-pengawal server.
-                </p>
-              </div>
+            <div className="flex items-start gap-2.5">
+              <Database className="mt-0.5 h-4 w-4 shrink-0 text-[#BCE9D7]" />
+              <span>
+                Semua perubahan tersimpan nyata di Cloud Firestore dan terekam pada Jejak Audit.
+              </span>
             </div>
           </div>
-        </motion.div>
-
-        <div className="relative z-10 text-xs text-[#C7D6F5]">
-          Balita Center · Cloud Firestore &amp; Google OAuth 2.0 Aktif
         </div>
-      </div>
 
-      {/* Right Login Form Panel */}
-      <div className="flex items-center justify-center px-6 py-12 sm:px-10 lg:col-span-6 lg:px-16">
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full max-w-md rounded-[20px] border border-[#E6EAF2] bg-white p-7 sm:p-9"
-        >
-          <h2 className="font-display text-2xl font-bold text-[#16233F]">
-            Masuk ke Balita Center
-          </h2>
-          <p className="mt-2 text-sm leading-relaxed text-[#5A6B8A]">
-            Gunakan akun Google Anda untuk membuka ruang kerja Balita Center yang tersimpan persisten di Cloud Firestore.
-          </p>
+        {/* Role Selector + Google OAuth Sign-In Column */}
+        <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-7">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#008F83]">
+                  Masuk ke Ruang Kerja · 10 Peran PRD
+                </p>
+                <h2 className="mt-1 font-display text-xl font-bold text-[#16233F] sm:text-2xl">
+                  Pilih peran lalu masuk dengan Google
+                </h2>
+              </div>
+              <span className="rounded-lg border border-[#E6EAF2] bg-[#FFF9F0] px-2.5 py-1 font-mono text-xs font-semibold text-[#173FAD]">
+                {ROLE_ORDER.length} Peran · {PERMISSION_SPECS.length} Izin · {TOTAL_ROLE_PERMISSION_MAPPINGS} Pemetaan
+              </span>
+            </div>
 
-          <div className="mt-7 space-y-4">
-            {visibleError && (
+            <p className="mt-2 text-sm text-[#5A6B8A]">
+              Pilih salah satu dari 10 peran di bawah untuk memulai sesi sesuai hak aksesnya. Anda juga tetap dapat berpindah peran dari bilah samping setelah masuk.
+            </p>
+
+            {/* 10-Role Picker Grid */}
+            <fieldset className="mt-5">
+              <legend className="sr-only">Pilih peran masuk Balita Center</legend>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {ROLE_ORDER.map((roleKey) => {
+                  const spec = ROLE_SPECS[roleKey];
+                  const permCount = ROLE_PERMISSIONS[roleKey].length;
+                  const isSelected = selectedRole === roleKey;
+                  return (
+                    <button
+                      key={roleKey}
+                      type="button"
+                      onClick={() => onSelectRole(roleKey)}
+                      aria-pressed={isSelected}
+                      className={cn(
+                        'btn-press flex min-h-[56px] items-start justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors',
+                        isSelected
+                          ? 'border-[#173FAD] bg-[#F4F8FD]'
+                          : 'border-[#E6EAF2] bg-white hover:border-[#173FAD]/40 hover:bg-[#FFF9F0]/60'
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-[#16233F]">
+                            {spec.label}
+                          </span>
+                          {spec.isParentLocked && (
+                            <Lock
+                              className="h-3.5 w-3.5 shrink-0 text-[#008F83]"
+                              aria-label="Terkunci ke anak sendiri"
+                            />
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-[#5A6B8A]">
+                          {spec.who}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span
+                          className={cn(
+                            'rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold',
+                            isSelected
+                              ? 'bg-[#173FAD] text-white'
+                              : 'bg-[#FFF9F0] text-[#5A6B8A]'
+                          )}
+                        >
+                          {permCount} izin
+                        </span>
+                        {isSelected && (
+                          <Check
+                            className="h-3.5 w-3.5 text-[#173FAD]"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Selected Role Detail Box */}
+            <div className="mt-4 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/80 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#16233F]">
+                  Peran terpilih: <span className="text-[#173FAD]">{activeSpec.label}</span> ({activeSpec.userName})
+                </p>
+                <span className="font-mono text-[11px] font-semibold text-[#008F83]">
+                  {activePermCount}/{PERMISSION_SPECS.length} izin aktif
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
+                {activeSpec.coreAccess}
+              </p>
+            </div>
+
+            {error && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#F6C5C0] bg-[#FDECEA] px-3.5 py-3 text-sm text-[#B3261E]"
+                className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#F3B7B2] bg-[#FDECEA] px-3.5 py-3 text-xs font-medium text-[#8C1D18]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{visibleError}</span>
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
+          </div>
 
+          <div className="mt-6">
             <button
               type="button"
+              onClick={handleGoogleSignIn}
               disabled={loading}
-              onClick={handleGoogleLogin}
-              className="btn-press flex w-full min-h-[50px] items-center justify-center gap-3 rounded-xl bg-[#173FAD] px-5 py-3 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:cursor-not-allowed disabled:opacity-60"
+              className="btn-press inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-70"
             >
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Memverifikasi akun Google...</span>
+                  Menghubungkan ke Google...
                 </>
               ) : (
                 <>
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white">
-                    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                      />
-                    </svg>
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-extrabold text-[#173FAD]">
+                    G
                   </span>
-                  <span>Masuk dengan Google</span>
+                  <span>Masuk dengan Google sebagai {activeSpec.label}</span>
+                  <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>
-          </div>
 
-          <div className="mt-6 rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0] p-4 text-xs leading-relaxed text-[#5A6B8A]">
-            <p className="font-semibold text-[#16233F]">
-              Apa yang disiapkan saat pertama masuk:
-            </p>
-            <p className="mt-1">
-              Sistem otomatis menyiapkan ruang kerja pribadi di Cloud Firestore dengan data awal Cabang Malang, Batu, dan Surabaya yang dapat Anda ubah, simpan, atau atur ulang kapan saja di menu Pengaturan.
+            <p className="mt-3 text-center text-xs text-[#5A6B8A]">
+              Akun <span className="font-mono font-semibold text-[#16233F]">tanadityaz@gmail.com</span> otomatis ditetapkan sebagai Super Admin terverifikasi. Ruang kerja operasional dimulai bersih di Cloud Firestore.
             </p>
           </div>
-        </motion.div>
-      </div>
+        </div>
+      </motion.div>
     </div>
   );
 }

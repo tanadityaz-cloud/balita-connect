@@ -3,26 +3,57 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
+  Award,
   Baby,
+  BarChart3,
   Bell,
+  BookMarked,
   BookOpen,
+  BookOpenCheck,
   Building2,
+  Calendar,
+  CalendarCheck2,
+  CalendarDays,
   ChevronDown,
+  ClipboardCheck,
   ClipboardList,
+  Compass,
+  FileSignature,
+  FileText,
+  GraduationCap,
+  HeartHandshake,
+  Inbox,
   LayoutDashboard,
+  Layers,
+  Lock,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
+  ShieldCheck,
   Smartphone,
+  TrendingUp,
+  UserCog,
   UserPlus,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
+import {
+  canAccessSection,
+  canViewAllBranches,
+  hasPermission,
+  isSuperAdminEmail,
+  PERMISSIONS,
+  ROLE_ORDER,
+  ROLE_PERMISSIONS,
+  ROLE_SPECS,
+} from '@/lib/rbac';
 import { cn, getInitials } from '@/lib/utils';
 import type {
   Branch,
@@ -43,117 +74,53 @@ export interface NavItemConfig {
     | 'Komunikasi'
     | 'Sistem';
   icon: React.ComponentType<{ className?: string }>;
-  allowedRoles: DemoRole[];
 }
 
 export const NAV_ITEMS: NavItemConfig[] = [
-  {
-    id: 'dasbor',
-    label: 'Dasbor',
-    group: 'Utama',
-    icon: LayoutDashboard,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru', 'staf_keuangan'],
-  },
-  {
-    id: 'daily-reports',
-    label: 'Daily Reports',
-    group: 'Akademik',
-    icon: ClipboardList,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru'],
-  },
-  {
-    id: 'akademik',
-    label: 'Akademik',
-    group: 'Akademik',
-    icon: BookOpen,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru'],
-  },
-  {
-    id: 'anak',
-    label: 'Anak',
-    group: 'Operasional',
-    icon: Baby,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru', 'staf_keuangan'],
-  },
-  {
-    id: 'admission',
-    label: 'Admission',
-    group: 'Operasional',
-    icon: UserPlus,
-    allowedRoles: ['owner', 'kepala_sekolah'],
-  },
-  {
-    id: 'keuangan',
-    label: 'Keuangan',
-    group: 'Keuangan & SDM',
-    icon: Wallet,
-    allowedRoles: ['owner', 'kepala_sekolah', 'staf_keuangan'],
-  },
-  {
-    id: 'sdm',
-    label: 'SDM',
-    group: 'Keuangan & SDM',
-    icon: Users,
-    allowedRoles: ['owner', 'kepala_sekolah', 'staf_keuangan'],
-  },
-  {
-    id: 'balita-connect',
-    label: 'Balita Connect',
-    group: 'Komunikasi',
-    icon: Smartphone,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru', 'orang_tua'],
-  },
-  {
-    id: 'ailsa',
-    label: 'Ailsa',
-    group: 'Komunikasi',
-    icon: MessageSquareText,
-    allowedRoles: ['owner', 'kepala_sekolah'],
-  },
-  {
-    id: 'pengaturan',
-    label: 'Pengaturan',
-    group: 'Sistem',
-    icon: Settings,
-    allowedRoles: ['owner', 'kepala_sekolah', 'guru', 'staf_keuangan'],
-  },
+  // Utama
+  { id: 'dasbor', label: 'Dasbor', group: 'Utama', icon: LayoutDashboard },
+  { id: 'portal-guru', label: 'Portal Guru', group: 'Utama', icon: GraduationCap },
+  { id: 'laporan', label: 'Laporan', group: 'Utama', icon: BarChart3 },
+  { id: 'investor', label: 'Investor', group: 'Utama', icon: TrendingUp },
+
+  // Akademik
+  { id: 'daily-reports', label: 'Daily Reports', group: 'Akademik', icon: ClipboardList },
+  { id: 'akademik', label: 'Akademik', group: 'Akademik', icon: BookOpen },
+  { id: 'bahan-ajar', label: 'Bahan Ajar', group: 'Akademik', icon: Layers },
+  { id: 'anekdotal', label: 'Anekdotal', group: 'Akademik', icon: FileText },
+  { id: 'minat-bakat', label: 'Minat & Bakat', group: 'Akademik', icon: Compass },
+  { id: 'skrining', label: 'Skrining', group: 'Akademik', icon: ClipboardCheck },
+  { id: 'rapor', label: 'Rapor', group: 'Akademik', icon: Award },
+  { id: 'refleksi', label: 'Refleksi', group: 'Akademik', icon: BookOpenCheck },
+  { id: 'papan-poin', label: 'Papan Poin', group: 'Akademik', icon: HeartHandshake },
+
+  // Operasional
+  { id: 'anak', label: 'Anak', group: 'Operasional', icon: Baby },
+  { id: 'absensi', label: 'Absensi', group: 'Operasional', icon: CalendarCheck2 },
+  { id: 'admission', label: 'Admission', group: 'Operasional', icon: UserPlus },
+  { id: 'kalender', label: 'Kalender', group: 'Operasional', icon: CalendarDays },
+  { id: 'event', label: 'Event', group: 'Operasional', icon: Calendar },
+
+  // Keuangan & SDM
+  { id: 'keuangan', label: 'Keuangan', group: 'Keuangan & SDM', icon: Wallet },
+  { id: 'sdm', label: 'SDM', group: 'Keuangan & SDM', icon: Users },
+
+  // Komunikasi
+  { id: 'balita-connect', label: 'Balita Connect', group: 'Komunikasi', icon: Smartphone },
+  { id: 'komunikasi', label: 'Komunikasi', group: 'Komunikasi', icon: MessageCircle },
+  { id: 'surat', label: 'Surat', group: 'Komunikasi', icon: FileSignature },
+  { id: 'peraturan', label: 'Peraturan', group: 'Komunikasi', icon: BookMarked },
+  { id: 'masukan', label: 'Masukan', group: 'Komunikasi', icon: Inbox },
+  { id: 'ailsa', label: 'Ailsa', group: 'Komunikasi', icon: MessageSquareText },
+
+  // Sistem
+  { id: 'cabang', label: 'Cabang', group: 'Sistem', icon: Building2 },
+  { id: 'pengguna', label: 'Pengguna', group: 'Sistem', icon: UserCog },
+  { id: 'audit', label: 'Audit', group: 'Sistem', icon: ShieldCheck },
+  { id: 'pengaturan', label: 'Pengaturan', group: 'Sistem', icon: Settings },
 ];
 
-export const ROLE_PERSONAS: Record<
-  DemoRole,
-  { label: string; userName: string; roleTitle: string; scopeNote: string }
-> = {
-  owner: {
-    label: 'Owner',
-    userName: 'Ibu Nadia Kartika',
-    roleTitle: 'Owner · Semua Cabang',
-    scopeNote: 'Konsolidasi 3 cabang',
-  },
-  kepala_sekolah: {
-    label: 'Kepala Sekolah',
-    userName: 'Ibu Rini Rahmawati',
-    roleTitle: 'Kepala Sekolah',
-    scopeNote: 'Review & operasional cabang',
-  },
-  guru: {
-    label: 'Guru',
-    userName: 'Ibu Sari Wulandari',
-    roleTitle: 'Guru Playgroup & Toddler',
-    scopeNote: 'Fokus kelas & Daily Reports',
-  },
-  staf_keuangan: {
-    label: 'Staf Keuangan',
-    userName: 'Bapak Dimas Prasetyo',
-    roleTitle: 'Staf Keuangan',
-    scopeNote: 'SPP, kwitansi & buku kas',
-  },
-  orang_tua: {
-    label: 'Orang Tua',
-    userName: 'Ibu Ratna Dewi',
-    roleTitle: 'Wali Alya Putri Maharani',
-    scopeNote: 'Portal Balita Connect',
-  },
-};
+export const ROLE_PERSONAS = ROLE_SPECS;
 
 const GROUP_ORDER: NavItemConfig['group'][] = [
   'Utama',
@@ -167,6 +134,7 @@ const GROUP_ORDER: NavItemConfig['group'][] = [
 interface AppShellProps {
   activeSection: NavSectionId;
   onSelectSection: (section: NavSectionId) => void;
+  demoMode: boolean;
   demoRole: DemoRole;
   onChangeRole: (role: DemoRole) => void;
   branches: Branch[];
@@ -176,9 +144,11 @@ interface AppShellProps {
   onClickNotification: (notif: NotificationItem) => void;
   onMarkAllRead: () => void;
   childrenList: Child[];
+  parentChildLabel?: string;
   onSelectChildFromSearch: (childId: string) => void;
   onLogoutToLogin: () => void;
   authUserEmail?: string;
+  authUserDisplayName?: string;
   pageTitle: string;
   children: React.ReactNode;
 }
@@ -186,6 +156,7 @@ interface AppShellProps {
 export function AppShell({
   activeSection,
   onSelectSection,
+  demoMode,
   demoRole,
   onChangeRole,
   branches,
@@ -195,12 +166,15 @@ export function AppShell({
   onClickNotification,
   onMarkAllRead,
   childrenList,
+  parentChildLabel,
   onSelectChildFromSearch,
   onLogoutToLogin,
   authUserEmail,
+  authUserDisplayName,
   pageTitle,
   children,
 }: AppShellProps) {
+  const isVerifiedSuperAdmin = isSuperAdminEmail(authUserEmail);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tabletCollapsed, setTabletCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -208,35 +182,46 @@ export function AppShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
-  const persona = ROLE_PERSONAS[demoRole];
+  const persona = ROLE_SPECS[demoRole];
+  const isParent = persona.isParentLocked;
+  const allowMultiBranch = canViewAllBranches(demoRole);
+  const canViewChildren = hasPermission(demoRole, PERMISSIONS.CHILDREN_VIEW);
+  const activePermCount = ROLE_PERMISSIONS[demoRole].length;
+
   const activeBranch =
     branches.find((b) => b.id === activeBranchId) || branches[0];
-  const unreadCount = notifications.filter((n) => n.unread).length;
 
   const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => item.allowedRoles.includes(demoRole)),
+    () => NAV_ITEMS.filter((item) => canAccessSection(demoRole, item.id)),
     [demoRole]
   );
 
+  // Only surface notifications targeting modules this role is allowed to access
+  const visibleNotifications = useMemo(
+    () => notifications.filter((n) => canAccessSection(demoRole, n.targetSection)),
+    [notifications, demoRole]
+  );
+  const unreadCount = visibleNotifications.filter((n) => n.unread).length;
+
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return { modules: [], kids: [] };
+    if (!q || isParent) return { modules: [], kids: [] };
     const modules = visibleNavItems.filter((item) =>
       item.label.toLowerCase().includes(q)
     );
-    const kids =
-      demoRole === 'orang_tua'
-        ? []
-        : childrenList
-            .filter(
-              (c) =>
-                c.fullName.toLowerCase().includes(q) ||
+    const kids = canViewChildren
+      ? childrenList
+          .filter(
+            (c) =>
+              (activeBranchId === 'all' || c.branchId === activeBranchId) &&
+              (c.fullName.toLowerCase().includes(q) ||
                 c.program.toLowerCase().includes(q) ||
-                c.guardian.name.toLowerCase().includes(q)
-            )
-            .slice(0, 5);
+                c.guardian.name.toLowerCase().includes(q))
+          )
+          .slice(0, 5)
+      : [];
     return { modules, kids };
-  }, [searchQuery, visibleNavItems, childrenList, demoRole]);
+  }, [searchQuery, visibleNavItems, childrenList, isParent, canViewChildren, activeBranchId]);
 
   const handleNavClick = (section: NavSectionId) => {
     onSelectSection(section);
@@ -249,9 +234,7 @@ export function AppShell({
       <div className="flex h-16 shrink-0 items-center justify-between px-4">
         <button
           type="button"
-          onClick={() =>
-            handleNavClick(demoRole === 'orang_tua' ? 'balita-connect' : 'dasbor')
-          }
+          onClick={() => handleNavClick(persona.defaultSection)}
           className="flex items-center gap-3 text-left focus-visible:outline-white"
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#BCE9D7] font-display text-base font-extrabold text-[#102C7A]">
@@ -279,7 +262,7 @@ export function AppShell({
         </button>
       </div>
 
-      {/* Grouped Navigation */}
+      {/* Grouped Navigation — strictly filtered by RBAC permissions */}
       <nav
         aria-label="Navigasi utama"
         className="flex-1 space-y-5 overflow-y-auto px-3 py-3"
@@ -335,9 +318,23 @@ export function AppShell({
             </div>
           );
         })}
+
+        {!collapsed && isParent && (
+          <div className="mx-1 rounded-xl border border-white/15 bg-white/8 p-3 text-xs text-[#D6E1FA]">
+            <div className="flex items-center gap-1.5 font-semibold text-[#BCE9D7]">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>Isolasi Data Anak</span>
+            </div>
+            <p className="mt-1 leading-relaxed text-[11px] text-[#C7D6F5]">
+              {parentChildLabel
+                ? `Akses Orang Tua terkunci khusus untuk ${parentChildLabel}.`
+                : 'Belum ada data anak terhubung pada mode operasional saat ini.'}
+            </p>
+          </div>
+        )}
       </nav>
 
-      {/* Bottom Active Branch Card + Demo Role Switcher */}
+      {/* Bottom Active Branch Card + 10-Role Switcher */}
       <div className="shrink-0 space-y-2.5 border-t border-white/10 p-3">
         {!collapsed ? (
           <>
@@ -345,25 +342,34 @@ export function AppShell({
               <div className="flex items-center gap-2 text-xs text-[#BCE9D7]">
                 <Building2 className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-medium">
-                  {demoRole === 'owner' && activeBranchId === 'all'
-                    ? 'Semua Cabang (3)'
-                    : activeBranch.shortName}
+                  {branches.length === 0
+                    ? 'Belum ada cabang'
+                    : allowMultiBranch && activeBranchId === 'all'
+                    ? `Semua Cabang (${branches.length})`
+                    : activeBranch?.shortName || 'Belum ada cabang'}
                 </span>
               </div>
               <p className="mt-1 truncate text-xs text-[#C7D6F5]">
-                {demoRole === 'owner' && activeBranchId === 'all'
-                  ? 'Malang · Batu · Surabaya'
-                  : activeBranch.activeYear}
+                {branches.length === 0
+                  ? 'Tambahkan cabang di menu Cabang'
+                  : allowMultiBranch && activeBranchId === 'all'
+                  ? branches.map((b) => b.city).join(' · ')
+                  : activeBranch?.activeYear || '2026/2027'}
               </p>
             </div>
 
             <div className="rounded-2xl bg-[#0B205B] p-3">
-              <label
-                htmlFor="demo-role-select"
-                className="block text-[11px] font-semibold text-[#BCE9D7]"
-              >
-                Peran Demo Aktif
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="demo-role-select"
+                  className="block text-[11px] font-semibold text-[#BCE9D7]"
+                >
+                  Peran RBAC Aktif
+                </label>
+                <span className="font-mono text-[10px] text-[#9BB2E6]">
+                  {activePermCount}/23 izin
+                </span>
+              </div>
               <div className="relative mt-1.5">
                 <select
                   id="demo-role-select"
@@ -371,21 +377,19 @@ export function AppShell({
                   onChange={(e) => onChangeRole(e.target.value as DemoRole)}
                   className="w-full min-h-[40px] appearance-none rounded-xl border border-white/15 bg-white/10 py-2 pl-3 pr-8 text-xs font-semibold text-white focus:border-[#BCE9D7] focus:outline-none"
                 >
-                  <option value="owner" className="text-[#16233F]">
-                    Owner (Konsolidasi)
-                  </option>
-                  <option value="kepala_sekolah" className="text-[#16233F]">
-                    Kepala Sekolah
-                  </option>
-                  <option value="guru" className="text-[#16233F]">
-                    Guru Kelas
-                  </option>
-                  <option value="staf_keuangan" className="text-[#16233F]">
-                    Staf Keuangan
-                  </option>
-                  <option value="orang_tua" className="text-[#16233F]">
-                    Orang Tua (Balita Connect)
-                  </option>
+                  {ROLE_ORDER.map((roleKey) => {
+                    const spec = ROLE_SPECS[roleKey];
+                    const count = ROLE_PERMISSIONS[roleKey].length;
+                    return (
+                      <option
+                        key={roleKey}
+                        value={roleKey}
+                        className="text-[#16233F]"
+                      >
+                        {spec.label} ({count} izin)
+                      </option>
+                    );
+                  })}
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#BCE9D7]" />
               </div>
@@ -398,7 +402,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setTabletCollapsed(false)}
-            title={`Peran: ${persona.label}`}
+            title={`Peran: ${persona.label} (${activePermCount} izin)`}
             className="flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-xs font-bold text-[#BCE9D7]"
           >
             {getInitials(persona.label)}
@@ -468,8 +472,32 @@ export function AppShell({
           tabletCollapsed ? 'md:pl-[76px] lg:pl-[240px]' : 'md:pl-[240px]'
         )}
       >
-        {/* Thin White Top Header */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#E6EAF2] bg-white px-4 sm:px-6 lg:px-8">
+        {/* Sticky Top Stack: Permanent Mode Demo Banner + Thin White Top Header */}
+        <div className="sticky top-0 z-20">
+          {demoMode && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5B84B] bg-[#FFF4D6] px-4 py-2 text-xs font-semibold text-[#5C3A00] sm:px-6 lg:px-8"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
+                <span>MODE DEMO — data contoh, bukan data operasional</span>
+              </div>
+              {canAccessSection(demoRole, 'pengaturan') && activeSection !== 'pengaturan' && (
+                <button
+                  type="button"
+                  onClick={() => handleNavClick('pengaturan')}
+                  className="rounded-lg border border-[#D99B26] bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-[#5C3A00] hover:bg-white"
+                >
+                  Kelola di Pengaturan
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Thin White Top Header */}
+          <header className="flex h-16 items-center justify-between gap-3 border-b border-[#E6EAF2] bg-white px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             {/* Mobile labeled Menu button (tap target >= 44px) */}
             <button
@@ -488,8 +516,8 @@ export function AppShell({
 
           {/* Right Controls: Global Search, Branch Picker, Notifications, User */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Global Search (hidden on very small phones, shown sm+) */}
-            {demoRole !== 'orang_tua' && (
+            {/* Global Search (hidden for Orang Tua) */}
+            {!isParent && (
               <div className="relative hidden sm:block">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5A6B8A]" />
                 <input
@@ -502,7 +530,7 @@ export function AppShell({
                     setSearchOpen(true);
                   }}
                   aria-label="Cari anak atau modul"
-                  placeholder="Cari anak atau modul..."
+                  placeholder={canViewChildren ? 'Cari anak atau modul...' : 'Cari modul...'}
                   className="h-10 w-44 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/60 pl-9 pr-3 text-sm text-[#16233F] placeholder:text-[#5A6B8A] focus:border-[#173FAD] focus:bg-white focus:outline-none lg:w-64"
                 />
                 {searchOpen && searchQuery.trim().length > 0 && (
@@ -517,7 +545,7 @@ export function AppShell({
                         {searchResults.modules.length > 0 && (
                           <div>
                             <p className="px-2.5 py-1 text-[11px] font-semibold text-[#5A6B8A]">
-                              Modul
+                              Modul Diizinkan
                             </p>
                             {searchResults.modules.map((m) => (
                               <button
@@ -567,8 +595,8 @@ export function AppShell({
               </div>
             )}
 
-            {/* Branch Switcher */}
-            {demoRole !== 'orang_tua' && (
+            {/* Branch Switcher (hidden for Orang Tua) */}
+            {!isParent && (
               <div className="relative hidden md:block">
                 <label htmlFor="header-branch-select" className="sr-only">
                   Pilih cabang aktif
@@ -577,22 +605,29 @@ export function AppShell({
                   id="header-branch-select"
                   value={activeBranchId}
                   onChange={(e) => onChangeBranch(e.target.value)}
-                  className="h-10 appearance-none rounded-xl border border-[#E6EAF2] bg-white pl-3 pr-8 text-xs font-semibold text-[#16233F] hover:border-[#173FAD] focus:border-[#173FAD] focus:outline-none"
+                  disabled={branches.length === 0}
+                  className="h-10 appearance-none rounded-xl border border-[#E6EAF2] bg-white pl-3 pr-8 text-xs font-semibold text-[#16233F] hover:border-[#173FAD] focus:border-[#173FAD] focus:outline-none disabled:opacity-60"
                 >
-                  {demoRole === 'owner' && (
-                    <option value="all">Semua Cabang (3)</option>
+                  {branches.length === 0 ? (
+                    <option value="all">Belum ada cabang</option>
+                  ) : (
+                    <>
+                      {allowMultiBranch && (
+                        <option value="all">Semua Cabang ({branches.length})</option>
+                      )}
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.shortName}
+                        </option>
+                      ))}
+                    </>
                   )}
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.shortName}
-                    </option>
-                  ))}
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5A6B8A]" />
               </div>
             )}
 
-            {/* Notification Bell (dot ONLY if unread real notifications exist) */}
+            {/* Notification Bell */}
             <div className="relative">
               <button
                 type="button"
@@ -629,12 +664,12 @@ export function AppShell({
                     )}
                   </div>
                   <div className="mt-2 max-h-72 space-y-1.5 overflow-y-auto">
-                    {notifications.length === 0 ? (
+                    {visibleNotifications.length === 0 ? (
                       <p className="py-6 text-center text-xs text-[#5A6B8A]">
-                        Tidak ada notifikasi saat ini.
+                        Tidak ada notifikasi untuk peran {persona.label} saat ini.
                       </p>
                     ) : (
-                      notifications.map((item) => (
+                      visibleNotifications.map((item) => (
                         <button
                           key={item.id}
                           type="button"
@@ -676,11 +711,17 @@ export function AppShell({
                 className="btn-press flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E6EAF2] bg-white py-1 pl-1.5 pr-3 hover:bg-[#FFF9F0]"
               >
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#173FAD] font-display text-xs font-bold text-white">
-                  {getInitials(persona.userName)}
+                  {getInitials(
+                    isVerifiedSuperAdmin && demoRole === 'super_admin'
+                      ? authUserDisplayName || 'Super Admin'
+                      : persona.userName
+                  )}
                 </span>
                 <div className="hidden text-left sm:block">
                   <p className="text-xs font-semibold leading-tight text-[#16233F]">
-                    {persona.userName}
+                    {isVerifiedSuperAdmin && demoRole === 'super_admin'
+                      ? authUserDisplayName || 'Super Admin'
+                      : persona.userName}
                   </p>
                   <p className="text-[11px] leading-tight text-[#5A6B8A]">
                     {persona.label}
@@ -689,29 +730,44 @@ export function AppShell({
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 top-13 z-40 w-60 rounded-2xl border border-[#E6EAF2] bg-white p-2 shadow-[0_14px_36px_rgba(22,35,63,0.14)]">
+                <div className="absolute right-0 top-13 z-40 w-64 rounded-2xl border border-[#E6EAF2] bg-white p-2 shadow-[0_14px_36px_rgba(22,35,63,0.14)]">
                   <div className="border-b border-[#E6EAF2] px-3 py-2.5">
                     <p className="text-sm font-semibold text-[#16233F]">
-                      {persona.userName}
+                      {isVerifiedSuperAdmin && demoRole === 'super_admin'
+                        ? authUserDisplayName || 'Super Admin'
+                        : persona.userName}
                     </p>
                     <p className="text-xs text-[#5A6B8A]">{persona.roleTitle}</p>
+                    <p className="mt-1 font-mono text-[11px] text-[#008F83]">
+                      {activePermCount}/23 izin RBAC aktif
+                    </p>
                     {authUserEmail && (
                       <p className="mt-1 truncate font-mono text-[11px] text-[#173FAD]">
                         {authUserEmail}
                       </p>
                     )}
+                    {isVerifiedSuperAdmin && (
+                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-[#E8F8F4] px-2 py-0.5 text-[10px] font-semibold text-[#00695F]">
+                        <ShieldCheck className="h-3 w-3" />
+                        Akun Super Admin Terverifikasi
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 space-y-1">
-                    {demoRole === 'orang_tua' && (
+                    {isParent && (
                       <button
                         type="button"
                         onClick={() => {
-                          onChangeRole('kepala_sekolah');
+                          onChangeRole(
+                            isVerifiedSuperAdmin ? 'super_admin' : 'kepala_sekolah'
+                          );
                           setUserMenuOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[#173FAD] hover:bg-[#FFF9F0]"
                       >
-                        Kembali ke Mode Staf
+                        {isVerifiedSuperAdmin
+                          ? 'Kembali ke Mode Staf (Super Admin)'
+                          : 'Kembali ke Mode Staf (Kepala Sekolah)'}
                       </button>
                     )}
                     <button
@@ -731,6 +787,7 @@ export function AppShell({
             </div>
           </div>
         </header>
+        </div>
 
         {/* Main Content Canvas (Warm Cream) */}
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">

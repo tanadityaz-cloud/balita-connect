@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -11,22 +12,11 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
-import {
-  INITIAL_ANECDOTAL_NOTES,
-  INITIAL_CASHBOOK,
-  INITIAL_CHILDREN,
-  INITIAL_EVENTS,
-  INITIAL_INVOICES,
-  INITIAL_KNOWLEDGE_BASE,
-  INITIAL_LEADS,
-  INITIAL_LEAVE_REQUESTS,
-  INITIAL_MESSAGES,
-  INITIAL_ORGANIZATION,
-  INITIAL_REPORTS,
-} from '@/lib/seed-data';
+import { createPrimarySuperAdminStaff, isSuperAdminEmail } from '@/lib/rbac';
 import type {
   AdmissionLead,
   AnecdotalNote,
+  AuditLogEntry,
   CashBookEntry,
   Child,
   DailyReport,
@@ -36,6 +26,7 @@ import type {
   LeaveRequest,
   ParentMessage,
   SchoolEvent,
+  StaffMember,
 } from '@/lib/types';
 
 export type LlmProviderName =
@@ -51,7 +42,12 @@ export interface WorkspaceDoc {
   organizationName: string;
   activeBranchId: string;
   seeded: boolean;
+  demoMode?: boolean;
   ailsaProvider: LlmProviderName;
+  llmBaseUrl?: string;
+  llmModel?: string;
+  llmKeyMasked?: string;
+  llmHasCustomKey?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -232,139 +228,180 @@ function serializeKnowledge(uid: string, entry: KnowledgeEntry) {
   });
 }
 
-async function writeSeedBatch(user: User, isReset = false): Promise<void> {
+function serializeAuditLog(uid: string, entry: AuditLogEntry) {
+  return cleanUndefined({
+    id: entry.id,
+    ownerUid: uid,
+    branchId: (entry.branchId || 'all').slice(0, 64),
+    timestamp: entry.timestamp.slice(0, 64),
+    isoTimestamp: entry.isoTimestamp?.slice(0, 64),
+    actorName: entry.actorName.slice(0, 120),
+    actorRole: entry.actorRole.slice(0, 80),
+    module: entry.module.slice(0, 60),
+    action: entry.action,
+    entityType: entry.entityType,
+    entityId: entry.entityId?.slice(0, 128),
+    targetLabel: entry.targetLabel.slice(0, 180),
+    detail: entry.detail.slice(0, 500),
+    beforeSummary: entry.beforeSummary?.slice(0, 360),
+    afterSummary: entry.afterSummary?.slice(0, 360),
+    changes: entry.changes ? entry.changes.slice(0, 20) : undefined,
+    isChildDataAccess: Boolean(entry.isChildDataAccess),
+    verifiedByServer: entry.verifiedByServer,
+  });
+}
+
+const WORKSPACE_SUBCOLLECTIONS = [
+  'children',
+  'leads',
+  'reports',
+  'invoices',
+  'cashBook',
+  'anecdotalNotes',
+  'leaveRequests',
+  'parentMessages',
+  'events',
+  'knowledgeBase',
+  'moduleData',
+] as const;
+
+async function deleteAllWorkspaceSubcollections(uid: string): Promise<void> {
+  const deleteBatch = writeBatch(db);
+  let hasDeletions = false;
+  for (const sub of WORKSPACE_SUBCOLLECTIONS) {
+    const snap = await getDocs(collection(db, 'workspaces', uid, sub));
+    snap.docs.forEach((d) => {
+      deleteBatch.delete(d.ref);
+      hasDeletions = true;
+    });
+  }
+  if (hasDeletions) {
+    await deleteBatch.commit();
+  }
+}
+
+/**
+ * Ensures the authenticated user's operational workspace exists in Cloud Firestore
+ * WITHOUT writing any sample/seed records. Existing legacy auto-seeded workspaces
+ * (where demoMode was never configured) are cleaned once so operational mode
+ * starts strictly empty and honest.
+ */
+async function ensureSuperAdminStaffInDb(user: User): Promise<void> {
+  if (!isSuperAdminEmail(user.email)) return;
+  const uid = user.uid;
+  const staffRef = doc(db, 'workspaces', uid, 'moduleData', 'staffUsers');
+  const nowIso = new Date().toISOString();
+  const primaryRecord = createPrimarySuperAdminStaff(
+    user.displayName,
+    user.email || 'tanadityaz@gmail.com'
+  );
+
+  const snap = await getDoc(staffRef);
+  const existingItems: StaffMember[] =
+    snap.exists() && Array.isArray(snap.data()?.items)
+      ? (snap.data().items as StaffMember[])
+      : [];
+
+  const existingIdx = existingItems.findIndex(
+    (item) => item.email?.trim().toLowerCase() === primaryRecord.email
+  );
+
+  if (existingIdx >= 0) {
+    const existing = existingItems[existingIdx];
+    if (
+      existing.rbacKey === 'super_admin' &&
+      existing.roleLabel === 'Super Admin' &&
+      existing.active !== false
+    ) {
+      return;
+    }
+    const updated = existingItems.map((item, idx) =>
+      idx === existingIdx
+        ? {
+            ...item,
+            name: item.name || primaryRecord.name,
+            roleLabel: 'Super Admin',
+            rbacKey: 'super_admin',
+            branchId: item.branchId || 'all',
+            active: true,
+          }
+        : item
+    );
+    await setDoc(staffRef, {
+      ownerUid: uid,
+      moduleKey: 'staffUsers',
+      items: updated.slice(0, 200),
+      updatedAt: nowIso,
+    });
+    return;
+  }
+
+  await setDoc(staffRef, {
+    ownerUid: uid,
+    moduleKey: 'staffUsers',
+    items: [primaryRecord, ...existingItems].slice(0, 200),
+    updatedAt: nowIso,
+  });
+}
+
+export async function ensureWorkspaceInitialized(user: User): Promise<void> {
+  const uid = user.uid;
+  const path = `workspaces/${uid}`;
+  const wsRef = doc(db, 'workspaces', uid);
+  const nowIso = new Date().toISOString();
+
+  try {
+    const wsSnap = await getDoc(wsRef);
+    if (!wsSnap.exists()) {
+      await setDoc(
+        wsRef,
+        cleanUndefined({
+          ownerUid: uid,
+          ownerEmail: user.email || undefined,
+          organizationName: 'Balita Center',
+          activeBranchId: 'all',
+          seeded: false,
+          demoMode: false,
+          ailsaProvider: 'Gemini' as LlmProviderName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+      );
+      await ensureSuperAdminStaffInDb(user);
+      return;
+    }
+
+    const data = wsSnap.data() as WorkspaceDoc;
+    // One-time cleanup for legacy workspaces that auto-seeded fake data before demoMode separation
+    if (data.demoMode === undefined && data.seeded === true) {
+      await deleteAllWorkspaceSubcollections(uid);
+      await updateDoc(wsRef, {
+        organizationName: 'Balita Center',
+        activeBranchId: 'all',
+        seeded: false,
+        demoMode: false,
+        updatedAt: nowIso,
+      });
+    }
+
+    await ensureSuperAdminStaffInDb(user);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearWorkspaceOperationalData(user: User): Promise<void> {
   const uid = user.uid;
   const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
-
-  const wsRef = doc(db, 'workspaces', uid);
-  if (isReset) {
-    batch.update(wsRef, {
-      organizationName: INITIAL_ORGANIZATION.name,
-      activeBranchId: 'cabang-malang',
-      seeded: true,
+  try {
+    await deleteAllWorkspaceSubcollections(uid);
+    await updateDoc(doc(db, 'workspaces', uid), {
+      organizationName: 'Balita Center',
+      activeBranchId: 'all',
+      seeded: false,
       ailsaProvider: 'Gemini' as LlmProviderName,
       updatedAt: nowIso,
     });
-  } else {
-    batch.set(
-      wsRef,
-      cleanUndefined({
-        ownerUid: uid,
-        ownerEmail: user.email || undefined,
-        organizationName: INITIAL_ORGANIZATION.name,
-        activeBranchId: 'cabang-malang',
-        seeded: true,
-        ailsaProvider: 'Gemini' as LlmProviderName,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      })
-    );
-  }
-
-  for (const child of INITIAL_CHILDREN) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'children', child.id),
-      serializeChild(uid, child)
-    );
-  }
-  for (const lead of INITIAL_LEADS) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'leads', lead.id),
-      serializeLead(uid, lead)
-    );
-  }
-  for (const report of INITIAL_REPORTS) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'reports', report.id),
-      serializeReport(uid, report)
-    );
-  }
-  for (const inv of INITIAL_INVOICES) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'invoices', inv.id),
-      serializeInvoice(uid, inv)
-    );
-  }
-  for (const entry of INITIAL_CASHBOOK) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'cashBook', entry.id),
-      serializeCashBook(uid, entry)
-    );
-  }
-  for (const note of INITIAL_ANECDOTAL_NOTES) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'anecdotalNotes', note.id),
-      serializeAnecdotal(uid, note)
-    );
-  }
-  for (const leave of INITIAL_LEAVE_REQUESTS) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'leaveRequests', leave.id),
-      serializeLeave(uid, leave)
-    );
-  }
-  for (const msg of INITIAL_MESSAGES) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'parentMessages', msg.id),
-      serializeParentMessage(uid, msg)
-    );
-  }
-  for (const ev of INITIAL_EVENTS) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'events', ev.id),
-      serializeEvent(uid, ev)
-    );
-  }
-  for (const kb of INITIAL_KNOWLEDGE_BASE) {
-    batch.set(
-      doc(db, 'workspaces', uid, 'knowledgeBase', kb.id),
-      serializeKnowledge(uid, kb)
-    );
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workspaces/${uid}`);
-  }
-}
-
-export async function ensureWorkspaceSeeded(user: User): Promise<void> {
-  const path = `workspaces/${user.uid}`;
-  try {
-    const wsSnap = await getDoc(doc(db, 'workspaces', user.uid));
-    if (!wsSnap.exists() || !wsSnap.data()?.seeded) {
-      await writeSeedBatch(user);
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-}
-
-export async function resetWorkspaceSeedData(user: User): Promise<void> {
-  const uid = user.uid;
-  const subcollections = [
-    'children',
-    'leads',
-    'reports',
-    'invoices',
-    'cashBook',
-    'anecdotalNotes',
-    'leaveRequests',
-    'parentMessages',
-    'events',
-    'knowledgeBase',
-  ] as const;
-
-  try {
-    const deleteBatch = writeBatch(db);
-    for (const sub of subcollections) {
-      const snap = await getDocs(collection(db, 'workspaces', uid, sub));
-      snap.docs.forEach((d) => deleteBatch.delete(d.ref));
-    }
-    await deleteBatch.commit();
-    await writeSeedBatch(user, true);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${uid}`);
   }
@@ -382,6 +419,7 @@ export interface WorkspaceCallbacks {
   onParentMessages: (items: ParentMessage[]) => void;
   onEvents: (items: SchoolEvent[]) => void;
   onKnowledgeBase: (items: KnowledgeEntry[]) => void;
+  onAuditLogs?: (items: AuditLogEntry[]) => void;
 }
 
 export function subscribeWorkspace(
@@ -529,6 +567,25 @@ export function subscribeWorkspace(
     )
   );
 
+  if (cb.onAuditLogs) {
+    const onAuditLogs = cb.onAuditLogs;
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'workspaces', uid, 'auditLogs'),
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as AuditLogEntry);
+          list.sort((a, b) => {
+            const aKey = a.isoTimestamp || a.id;
+            const bKey = b.isoTimestamp || b.id;
+            return bKey.localeCompare(aKey);
+          });
+          onAuditLogs(list);
+        },
+        handleSubError(`workspaces/${uid}/auditLogs`, OperationType.LIST)
+      )
+    );
+  }
+
   return () => {
     unsubs.forEach((fn) => fn());
   };
@@ -539,12 +596,24 @@ export function subscribeWorkspace(
 // -----------------------------------------------------------------------------
 export async function updateWorkspaceSettingsInDb(
   uid: string,
-  patch: Partial<Pick<WorkspaceDoc, 'activeBranchId' | 'ailsaProvider' | 'organizationName'>>
+  patch: Partial<
+    Pick<
+      WorkspaceDoc,
+      | 'activeBranchId'
+      | 'ailsaProvider'
+      | 'organizationName'
+      | 'demoMode'
+      | 'llmBaseUrl'
+      | 'llmModel'
+      | 'llmKeyMasked'
+      | 'llmHasCustomKey'
+    >
+  >
 ): Promise<void> {
   const path = `workspaces/${uid}`;
   try {
     await updateDoc(doc(db, 'workspaces', uid), {
-      ...patch,
+      ...cleanUndefined(patch as Record<string, unknown>),
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -552,9 +621,41 @@ export async function updateWorkspaceSettingsInDb(
   }
 }
 
-export async function saveChildInDb(uid: string, child: Child): Promise<void> {
+export async function saveAuditLogInDb(
+  uid: string,
+  entry: AuditLogEntry
+): Promise<void> {
+  const path = `workspaces/${uid}/auditLogs/${entry.id}`;
+  try {
+    await setDoc(
+      doc(db, 'workspaces', uid, 'auditLogs', entry.id),
+      serializeAuditLog(uid, entry)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function saveChildInDb(
+  uid: string,
+  child: Child,
+  auditEntry?: AuditLogEntry
+): Promise<void> {
   const path = `workspaces/${uid}/children/${child.id}`;
   try {
+    if (auditEntry) {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'workspaces', uid, 'children', child.id),
+        serializeChild(uid, child)
+      );
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+      await batch.commit();
+      return;
+    }
     await setDoc(doc(db, 'workspaces', uid, 'children', child.id), serializeChild(uid, child));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -564,10 +665,23 @@ export async function saveChildInDb(uid: string, child: Child): Promise<void> {
 export async function updateChildAttendanceInDb(
   uid: string,
   childId: string,
-  attendanceToday: 'Hadir' | 'Izin' | 'Sakit'
+  attendanceToday: 'Hadir' | 'Izin' | 'Sakit',
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/children/${childId}`;
   try {
+    if (auditEntry) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'workspaces', uid, 'children', childId), {
+        attendanceToday,
+      });
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+      await batch.commit();
+      return;
+    }
     await updateDoc(doc(db, 'workspaces', uid, 'children', childId), {
       attendanceToday,
     });
@@ -601,7 +715,8 @@ export async function updateLeadStageInDb(
 export async function convertLeadToChildInDb(
   uid: string,
   leadId: string,
-  newChild: Child
+  newChild: Child,
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/leads/${leadId}`;
   try {
@@ -613,6 +728,12 @@ export async function convertLeadToChildInDb(
     batch.update(doc(db, 'workspaces', uid, 'leads', leadId), {
       convertedChildId: newChild.id,
     });
+    if (auditEntry) {
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -621,10 +742,24 @@ export async function convertLeadToChildInDb(
 
 export async function saveReportInDb(
   uid: string,
-  report: DailyReport
+  report: DailyReport,
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/reports/${report.id}`;
   try {
+    if (auditEntry) {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'workspaces', uid, 'reports', report.id),
+        serializeReport(uid, report)
+      );
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+      await batch.commit();
+      return;
+    }
     await setDoc(
       doc(db, 'workspaces', uid, 'reports', report.id),
       serializeReport(uid, report)
@@ -642,7 +777,8 @@ export async function settleInvoiceAndCashBookInDb(
     paymentMethod: string;
     receiptNumber: string;
   },
-  cashEntry: CashBookEntry
+  cashEntry: CashBookEntry,
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/invoices/${invoiceId}`;
   try {
@@ -657,6 +793,12 @@ export async function settleInvoiceAndCashBookInDb(
       doc(db, 'workspaces', uid, 'cashBook', cashEntry.id),
       serializeCashBook(uid, cashEntry)
     );
+    if (auditEntry) {
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -665,7 +807,8 @@ export async function settleInvoiceAndCashBookInDb(
 
 export async function createBulkInvoicesInDb(
   uid: string,
-  newInvoices: Invoice[]
+  newInvoices: Invoice[],
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/invoices`;
   try {
@@ -676,6 +819,12 @@ export async function createBulkInvoicesInDb(
         serializeInvoice(uid, inv)
       );
     }
+    if (auditEntry) {
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -684,10 +833,24 @@ export async function createBulkInvoicesInDb(
 
 export async function saveCashBookEntryInDb(
   uid: string,
-  entry: CashBookEntry
+  entry: CashBookEntry,
+  auditEntry?: AuditLogEntry
 ): Promise<void> {
   const path = `workspaces/${uid}/cashBook/${entry.id}`;
   try {
+    if (auditEntry) {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'workspaces', uid, 'cashBook', entry.id),
+        serializeCashBook(uid, entry)
+      );
+      batch.set(
+        doc(db, 'workspaces', uid, 'auditLogs', auditEntry.id),
+        serializeAuditLog(uid, auditEntry)
+      );
+      await batch.commit();
+      return;
+    }
     await setDoc(
       doc(db, 'workspaces', uid, 'cashBook', entry.id),
       serializeCashBook(uid, entry)
@@ -767,8 +930,131 @@ export async function approveKnowledgeInDb(
     await updateDoc(doc(db, 'workspaces', uid, 'knowledgeBase', entryId), {
       status: 'aktif',
       approvedBy,
+      updatedAt: new Date().toISOString().slice(0, 10),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function setKnowledgePendingInDb(
+  uid: string,
+  entryId: string
+): Promise<void> {
+  const path = `workspaces/${uid}/knowledgeBase/${entryId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', uid, 'knowledgeBase', entryId), {
+      status: 'menunggu_persetujuan',
+      approvedBy: '',
+      updatedAt: new Date().toISOString().slice(0, 10),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveKnowledgeEntryInDb(
+  uid: string,
+  entry: KnowledgeEntry
+): Promise<void> {
+  const path = `workspaces/${uid}/knowledgeBase/${entry.id}`;
+  try {
+    await setDoc(
+      doc(db, 'workspaces', uid, 'knowledgeBase', entry.id),
+      serializeKnowledge(uid, entry)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveEventInDb(
+  uid: string,
+  ev: SchoolEvent
+): Promise<void> {
+  const path = `workspaces/${uid}/events/${ev.id}`;
+  try {
+    await setDoc(
+      doc(db, 'workspaces', uid, 'events', ev.id),
+      serializeEvent(uid, ev)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteEventInDb(
+  uid: string,
+  eventId: string
+): Promise<void> {
+  const path = `workspaces/${uid}/events/${eventId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', uid, 'events', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export type ModuleDataKey =
+  | 'materials'
+  | 'talents'
+  | 'screenings'
+  | 'reportCards'
+  | 'announcements'
+  | 'letters'
+  | 'rules'
+  | 'feedbacks'
+  | 'reflections'
+  | 'points'
+  | 'branches'
+  | 'staffUsers'
+  | 'auditLogs';
+
+export async function saveModuleDataInDb<T>(
+  uid: string,
+  moduleKey: ModuleDataKey,
+  items: T[]
+): Promise<void> {
+  const path = `workspaces/${uid}/moduleData/${moduleKey}`;
+  try {
+    const cleaned = items.slice(0, 200).map((item) =>
+      typeof item === 'object' && item !== null
+        ? cleanUndefined(item as Record<string, unknown>)
+        : item
+    );
+    await setDoc(doc(db, 'workspaces', uid, 'moduleData', moduleKey), {
+      ownerUid: uid,
+      moduleKey,
+      items: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeModuleData(
+  uid: string,
+  onModuleData: (key: ModuleDataKey, items: unknown[]) => void,
+  onFatalError: (err: Error) => void
+): () => void {
+  const path = `workspaces/${uid}/moduleData`;
+  return onSnapshot(
+    collection(db, 'workspaces', uid, 'moduleData'),
+    (snap) => {
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (data && typeof data.moduleKey === 'string' && Array.isArray(data.items)) {
+          onModuleData(data.moduleKey as ModuleDataKey, data.items);
+        }
+      });
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }

@@ -10,10 +10,15 @@
         "organizationName": { "type": "string", "minLength": 1, "maxLength": 160 },
         "activeBranchId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "seeded": { "type": "boolean" },
+        "demoMode": { "type": "boolean" },
         "ailsaProvider": {
           "type": "string",
           "enum": ["Gemini", "DeepSeek", "Claude", "OpenAI", "Kustom"]
         },
+        "llmBaseUrl": { "type": "string", "maxLength": 260 },
+        "llmModel": { "type": "string", "maxLength": 120 },
+        "llmKeyMasked": { "type": "string", "maxLength": 64 },
+        "llmHasCustomKey": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -216,6 +221,67 @@
         "approvedBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "ownerUid", "title", "category", "status", "keywords", "content", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail recording who changed what, when, and before-after field diffs for children, invoices, daily reports, and cash book",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isoTimestamp": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "module": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "action": {
+          "type": "string",
+          "enum": ["Buat", "Ubah", "Setujui", "Terbitkan", "Akses Data Anak", "Hapus", "Ditolak RBAC"]
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["anak", "tagihan", "laporan_harian", "buku_kas", "sistem"]
+        },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "beforeSummary": { "type": "string", "maxLength": 360 },
+        "afterSummary": { "type": "string", "maxLength": 360 },
+        "changes": { "type": "array" },
+        "isChildDataAccess": { "type": "boolean" },
+        "verifiedByServer": { "type": "boolean" }
+      },
+      "required": ["id", "ownerUid", "branchId", "timestamp", "actorName", "actorRole", "module", "action", "targetLabel", "detail", "isChildDataAccess"]
+    },
+    "ModuleDataBucket": {
+      "title": "ModuleDataBucket",
+      "description": "Typed workspace module data bucket for standalone PRD v2.0 modules (materials, talents, screenings, reportCards, announcements, letters, rules, feedbacks, reflections, points, branches, staffUsers, auditLogs)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "moduleKey": {
+          "type": "string",
+          "enum": [
+            "materials",
+            "talents",
+            "screenings",
+            "reportCards",
+            "announcements",
+            "letters",
+            "rules",
+            "feedbacks",
+            "reflections",
+            "points",
+            "branches",
+            "staffUsers",
+            "auditLogs"
+          ]
+        },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "moduleKey", "items", "updatedAt"]
     }
   },
   "firestore": {
@@ -237,11 +303,15 @@
     },
     "/workspaces/{workspaceId}/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },
-      "description": "SPP Invoices scoped to workspace"
+      "description": "SPP Invoices scoped to workspace with rules-enforced receipt requirement on lunas"
     },
     "/workspaces/{workspaceId}/cashBook/{entryId}": {
       "schema": { "$ref": "#/entities/CashBookEntry" },
-      "description": "Cash book entries with strict sourceType validation"
+      "description": "Cash book entries with strict 6-value sourceType allowlist validation"
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit trail with before-after diffs"
     },
     "/workspaces/{workspaceId}/anecdotalNotes/{noteId}": {
       "schema": { "$ref": "#/entities/AnecdotalNote" },
@@ -262,6 +332,10 @@
     "/workspaces/{workspaceId}/knowledgeBase/{entryId}": {
       "schema": { "$ref": "#/entities/KnowledgeEntry" },
       "description": "Ailsa Knowledge Bank entries with approval workflow"
+    },
+    "/workspaces/{workspaceId}/moduleData/{moduleKey}": {
+      "schema": { "$ref": "#/entities/ModuleDataBucket" },
+      "description": "Persistent module data buckets for PRD v2.0 standalone modules"
     }
   }
 }

@@ -3,10 +3,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  CircleAlert,
   CreditCard,
   FileDown,
   Layers,
+  Loader2,
+  Plus,
   Printer,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   OnlinePaymentModal,
@@ -29,15 +33,30 @@ import type {
   ProgramLevel,
 } from '@/lib/types';
 
+export interface CashBookDraftInput {
+  branchId: string;
+  date: string;
+  type: 'masuk' | 'keluar';
+  sourceType: string;
+  description: string;
+  amount: number;
+  reference: string;
+}
+
 interface FinanceViewProps {
   activeBranchId: string;
   branches: Branch[];
   invoices: Invoice[];
   cashBook: CashBookEntry[];
   childrenList: Child[];
-  onConfirmPayment: (invoiceId: string) => void;
+  onConfirmPayment: (
+    invoiceId: string
+  ) => Promise<{ ok: boolean; settledInvoice?: Invoice; error?: string }>;
   onCompleteOnlinePayment: (settlement: VerifiedOnlineSettlement) => Promise<void>;
   onGenerateBulkSpp: (program: ProgramLevel, period: string, amount: number) => void;
+  onAddCashBookEntry: (
+    entry: CashBookDraftInput
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const VALID_CASH_SOURCES: CashBookSourceType[] = [
@@ -65,14 +84,28 @@ export function FinanceView({
   onConfirmPayment,
   onCompleteOnlinePayment,
   onGenerateBulkSpp,
+  onAddCashBookEntry,
 }: FinanceViewProps) {
   const [statusFilter, setStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState('');
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkProgram, setBulkProgram] = useState<ProgramLevel>('Playgroup');
   const [bulkPeriod, setBulkPeriod] = useState('Desember 2026');
   const [bulkAmount, setBulkAmount] = useState(DEFAULT_TUITION_BY_PROGRAM.Playgroup);
+
+  // Buku Kas server-validated modal state
+  const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [cashType, setCashType] = useState<'masuk' | 'keluar'>('masuk');
+  const [cashSource, setCashSource] = useState<string>('manual');
+  const [customSourceMode, setCustomSourceMode] = useState(false);
+  const [cashDescription, setCashDescription] = useState('');
+  const [cashAmount, setCashAmount] = useState(250000);
+  const [cashReference, setCashReference] = useState('');
+  const [cashSubmitting, setCashSubmitting] = useState(false);
+  const [cashServerError, setCashServerError] = useState('');
 
   const scopedInvoices = useMemo(
     () =>
@@ -125,6 +158,55 @@ export function FinanceView({
     setBulkModalOpen(false);
   };
 
+  const handleConfirmClick = async (invoiceId: string) => {
+    setConfirmError('');
+    setConfirmingId(invoiceId);
+    try {
+      const result = await onConfirmPayment(invoiceId);
+      if (!result.ok) {
+        setConfirmError(result.error || 'Gagal mengonfirmasi pembayaran SPP di server.');
+      } else if (result.settledInvoice) {
+        setReceiptInvoice(result.settledInvoice);
+      }
+    } finally {
+      setConfirmingId(null);
+    }
+  };
+
+  const handleCashBookSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCashServerError('');
+    setCashSubmitting(true);
+    try {
+      const targetBranch =
+        activeBranchId === 'all'
+          ? branches[0]?.id || 'cabang-malang'
+          : activeBranchId;
+      const result = await onAddCashBookEntry({
+        branchId: targetBranch,
+        date: new Date().toISOString().slice(0, 10),
+        type: cashType,
+        sourceType: cashSource.trim(),
+        description: cashDescription.trim(),
+        amount: Number(cashAmount),
+        reference: cashReference.trim(),
+      });
+      if (!result.ok) {
+        setCashServerError(
+          result.error || 'Entri Buku Kas ditolak oleh validasi server.'
+        );
+        return;
+      }
+      setCashDescription('');
+      setCashReference('');
+      setCashSource('manual');
+      setCustomSourceMode(false);
+      setCashModalOpen(false);
+    } finally {
+      setCashSubmitting(false);
+    }
+  };
+
   const receiptChild = receiptInvoice
     ? childrenList.find((c) => c.id === receiptInvoice.childId)
     : null;
@@ -173,6 +255,17 @@ export function FinanceView({
           </p>
         </div>
       </div>
+
+      {/* Server error alert for SPP confirmation */}
+      {confirmError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#F6C5C0] bg-[#FDECEA] px-4 py-3 text-sm text-[#B3261E]"
+        >
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{confirmError}</span>
+        </div>
+      )}
 
       {/* Action Toolbar */}
       <div className="flex flex-col gap-4 rounded-[20px] border border-[#E6EAF2] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -279,11 +372,18 @@ export function FinanceView({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onConfirmPayment(inv.id)}
-                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#00776D]"
+                                disabled={confirmingId === inv.id}
+                                onClick={() => void handleConfirmClick(inv.id)}
+                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#00776D] disabled:opacity-60"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Konfirmasi Lunas
+                                {confirmingId === inv.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                )}
+                                {confirmingId === inv.id
+                                  ? 'Memproses...'
+                                  : 'Konfirmasi Lunas'}
                               </button>
                             </div>
                           )}
@@ -342,11 +442,18 @@ export function FinanceView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onConfirmPayment(inv.id)}
-                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3.5 py-2 text-xs font-semibold text-white"
+                          disabled={confirmingId === inv.id}
+                          onClick={() => void handleConfirmClick(inv.id)}
+                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60"
                         >
-                          <CheckCircle2 className="h-4 w-4" />
-                          Konfirmasi Lunas
+                          {confirmingId === inv.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4" />
+                          )}
+                          {confirmingId === inv.id
+                            ? 'Memproses...'
+                            : 'Konfirmasi Lunas'}
                         </button>
                       </div>
                     )}
@@ -360,16 +467,29 @@ export function FinanceView({
 
       {/* Buku Kas Section */}
       <section className="rounded-[20px] border border-[#E6EAF2] bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-lg font-bold text-[#16233F]">
               Buku Kas Operasional
             </h3>
             <p className="mt-0.5 text-xs text-[#5A6B8A]">
-              Sumber dana dibatasi pada nilai sah sesuai CHECK constraint PRD: manual, tagihan, spp_massal, nota, payroll, konfirmasi_online.
+              Sumber buku kas divalidasi ulang di server dan aturan Firestore: hanya manual, tagihan, spp_massal, nota, payroll, dan konfirmasi_online.
             </p>
           </div>
-          <StatusChip label={`${scopedCashBook.length} transaksi`} tone="neutral" />
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusChip label={`${scopedCashBook.length} transaksi`} tone="neutral" />
+            <button
+              type="button"
+              onClick={() => {
+                setCashServerError('');
+                setCashModalOpen(true);
+              }}
+              className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3.5 py-2 text-xs font-semibold text-[#173FAD] hover:bg-[#dce6fb]"
+            >
+              <Plus className="h-4 w-4" />
+              Catat Buku Kas
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 divide-y divide-[#E6EAF2]">
@@ -582,6 +702,176 @@ export function FinanceView({
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Modal Catat Buku Kas (Validasi Server) */}
+      <Modal
+        open={cashModalOpen}
+        onClose={() => setCashModalOpen(false)}
+        title="Catat Entri Buku Kas"
+        subtitle="Sumber buku kas diverifikasi oleh server dan Firestore rules sebelum disimpan."
+      >
+        <form onSubmit={(e) => void handleCashBookSubmit(e)} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="cash-type"
+                className="block text-sm font-semibold text-[#16233F]"
+              >
+                Arus Kas
+              </label>
+              <select
+                id="cash-type"
+                value={cashType}
+                onChange={(e) => setCashType(e.target.value as 'masuk' | 'keluar')}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3.5 text-sm"
+              >
+                <option value="masuk">Kas Masuk (+)</option>
+                <option value="keluar">Kas Keluar (-)</option>
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="cash-source"
+                  className="block text-sm font-semibold text-[#16233F]"
+                >
+                  Sumber Buku Kas
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomSourceMode((prev) => {
+                      const next = !prev;
+                      setCashSource(next ? 'sumber_tidak_sah' : 'manual');
+                      setCashServerError('');
+                      return next;
+                    });
+                  }}
+                  className="text-[11px] font-semibold text-[#173FAD] hover:underline"
+                >
+                  {customSourceMode ? 'Pakai daftar sah' : 'Uji nilai kustom'}
+                </button>
+              </div>
+              {customSourceMode ? (
+                <input
+                  id="cash-source"
+                  type="text"
+                  value={cashSource}
+                  onChange={(e) => setCashSource(e.target.value)}
+                  placeholder="Contoh: donasi_lain (akan ditolak server)"
+                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 font-mono text-sm"
+                />
+              ) : (
+                <select
+                  id="cash-source"
+                  value={cashSource}
+                  onChange={(e) => setCashSource(e.target.value)}
+                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3.5 text-sm"
+                >
+                  {VALID_CASH_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="cash-amount"
+                className="block text-sm font-semibold text-[#16233F]"
+              >
+                Nominal (Rp)
+              </label>
+              <input
+                id="cash-amount"
+                type="number"
+                min={1000}
+                step={1000}
+                required
+                value={cashAmount}
+                onChange={(e) => setCashAmount(Number(e.target.value))}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 text-sm tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cash-ref"
+                className="block text-sm font-semibold text-[#16233F]"
+              >
+                Nomor Referensi / Nota
+              </label>
+              <input
+                id="cash-ref"
+                type="text"
+                required
+                value={cashReference}
+                onChange={(e) => setCashReference(e.target.value)}
+                placeholder="Contoh: NOTA-202611-09"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="cash-desc"
+              className="block text-sm font-semibold text-[#16233F]"
+            >
+              Deskripsi Transaksi
+            </label>
+            <input
+              id="cash-desc"
+              type="text"
+              required
+              value={cashDescription}
+              onChange={(e) => setCashDescription(e.target.value)}
+              placeholder="Contoh: Pembelian kertas lipat dan cat air kelas Playgroup"
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] px-3.5 text-sm"
+            />
+          </div>
+
+          <div className="flex items-start gap-2 rounded-xl bg-[#F2FBF7] p-3 text-xs text-[#0E4D45]">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#008F83]" />
+            <span>
+              Validasi server hanya menerima 6 sumber sah: manual, tagihan, spp_massal, nota, payroll, dan konfirmasi_online. Nilai lain ditolak dengan status 400.
+            </span>
+          </div>
+
+          {cashServerError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#F6C5C0] bg-[#FDECEA] p-3 text-xs font-medium text-[#B3261E]"
+            >
+              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{cashServerError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-[#E6EAF2] pt-4">
+            <button
+              type="button"
+              onClick={() => setCashModalOpen(false)}
+              className="btn-press min-h-[44px] rounded-xl border border-[#E6EAF2] px-4 py-2 text-sm font-semibold text-[#16233F]"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={cashSubmitting}
+              className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-60"
+            >
+              {cashSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {cashSubmitting ? 'Memvalidasi di Server...' : 'Simpan ke Buku Kas'}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       {/* Modal Pembayaran Online SPP */}
