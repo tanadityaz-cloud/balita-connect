@@ -12,6 +12,10 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
+import {
+  normalizeAccountEmail,
+  type UserRoleAssignment,
+} from '@/lib/account-access';
 import { createPrimarySuperAdminStaff, isSuperAdminEmail } from '@/lib/rbac';
 import type {
   AdmissionLead,
@@ -286,15 +290,97 @@ async function deleteAllWorkspaceSubcollections(uid: string): Promise<void> {
  * (where demoMode was never configured) are cleaned once so operational mode
  * starts strictly empty and honest.
  */
-async function ensureSuperAdminStaffInDb(user: User): Promise<void> {
+export async function getUserRoleAssignmentInDb(
+  email: string
+): Promise<UserRoleAssignment | null> {
+  const normalized = normalizeAccountEmail(email);
+  if (!normalized) return null;
+  const path = `userRoles/${normalized}`;
+  try {
+    const snap = await getDoc(doc(db, 'userRoles', normalized));
+    if (!snap.exists()) return null;
+    return snap.data() as UserRoleAssignment;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export function subscribeUserRoleAssignment(
+  email: string,
+  onAssignment: (assignment: UserRoleAssignment | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const normalized = normalizeAccountEmail(email);
+  if (!normalized) return () => {};
+  return onSnapshot(
+    doc(db, 'userRoles', normalized),
+    (snap) => {
+      onAssignment(snap.exists() ? (snap.data() as UserRoleAssignment) : null);
+    },
+    (err) => {
+      if (onError) {
+        onError(
+          err instanceof Error
+            ? err
+            : new Error(`Gagal membaca userRoles/${normalized}: ${String(err)}`)
+        );
+      }
+    }
+  );
+}
+
+export async function upsertUserRoleAssignmentInDb(
+  assignment: UserRoleAssignment
+): Promise<void> {
+  const normalized = normalizeAccountEmail(assignment.email);
+  if (!normalized) return;
+  const path = `userRoles/${normalized}`;
+  try {
+    await setDoc(
+      doc(db, 'userRoles', normalized),
+      cleanUndefined({
+        email: normalized,
+        workspaceId: assignment.workspaceId,
+        staffId: assignment.staffId.slice(0, 128),
+        name: assignment.name.slice(0, 120),
+        role: assignment.role,
+        branchId: (assignment.branchId || 'all').slice(0, 64),
+        assignedClasses: Array.isArray(assignment.assignedClasses)
+          ? assignment.assignedClasses.slice(0, 10)
+          : [],
+        active: Boolean(assignment.active),
+        invitedBy: assignment.invitedBy?.slice(0, 254),
+        updatedAt: assignment.updatedAt || new Date().toISOString(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function ensureSuperAdminStaffInDb(user: User, workspaceId: string): Promise<void> {
   if (!isSuperAdminEmail(user.email)) return;
-  const uid = user.uid;
-  const staffRef = doc(db, 'workspaces', uid, 'moduleData', 'staffUsers');
+  const staffRef = doc(db, 'workspaces', workspaceId, 'moduleData', 'staffUsers');
   const nowIso = new Date().toISOString();
   const primaryRecord = createPrimarySuperAdminStaff(
     user.displayName,
     user.email || 'tanadityaz@gmail.com'
   );
+
+  // Also ensure /userRoles/{email} exists for primary Super Admin
+  await upsertUserRoleAssignmentInDb({
+    email: primaryRecord.email,
+    workspaceId,
+    staffId: primaryRecord.id,
+    name: primaryRecord.name,
+    role: 'super_admin',
+    branchId: 'all',
+    assignedClasses: [],
+    active: true,
+    invitedBy: primaryRecord.email,
+    updatedAt: nowIso,
+  });
 
   const snap = await getDoc(staffRef);
   const existingItems: StaffMember[] =
@@ -328,7 +414,7 @@ async function ensureSuperAdminStaffInDb(user: User): Promise<void> {
         : item
     );
     await setDoc(staffRef, {
-      ownerUid: uid,
+      ownerUid: workspaceId,
       moduleKey: 'staffUsers',
       items: updated.slice(0, 200),
       updatedAt: nowIso,
@@ -337,17 +423,19 @@ async function ensureSuperAdminStaffInDb(user: User): Promise<void> {
   }
 
   await setDoc(staffRef, {
-    ownerUid: uid,
+    ownerUid: workspaceId,
     moduleKey: 'staffUsers',
     items: [primaryRecord, ...existingItems].slice(0, 200),
     updatedAt: nowIso,
   });
 }
 
-export async function ensureWorkspaceInitialized(user: User): Promise<void> {
-  const uid = user.uid;
-  const path = `workspaces/${uid}`;
-  const wsRef = doc(db, 'workspaces', uid);
+export async function ensureWorkspaceInitialized(
+  user: User,
+  workspaceId = user.uid
+): Promise<void> {
+  const path = `workspaces/${workspaceId}`;
+  const wsRef = doc(db, 'workspaces', workspaceId);
   const nowIso = new Date().toISOString();
 
   try {
@@ -356,7 +444,7 @@ export async function ensureWorkspaceInitialized(user: User): Promise<void> {
       await setDoc(
         wsRef,
         cleanUndefined({
-          ownerUid: uid,
+          ownerUid: workspaceId,
           ownerEmail: user.email || undefined,
           organizationName: 'Balita Center',
           activeBranchId: 'all',
@@ -367,14 +455,14 @@ export async function ensureWorkspaceInitialized(user: User): Promise<void> {
           updatedAt: nowIso,
         })
       );
-      await ensureSuperAdminStaffInDb(user);
+      await ensureSuperAdminStaffInDb(user, workspaceId);
       return;
     }
 
     const data = wsSnap.data() as WorkspaceDoc;
     // One-time cleanup for legacy workspaces that auto-seeded fake data before demoMode separation
     if (data.demoMode === undefined && data.seeded === true) {
-      await deleteAllWorkspaceSubcollections(uid);
+      await deleteAllWorkspaceSubcollections(workspaceId);
       await updateDoc(wsRef, {
         organizationName: 'Balita Center',
         activeBranchId: 'all',
@@ -384,7 +472,7 @@ export async function ensureWorkspaceInitialized(user: User): Promise<void> {
       });
     }
 
-    await ensureSuperAdminStaffInDb(user);
+    await ensureSuperAdminStaffInDb(user, workspaceId);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1008,7 +1096,10 @@ export type ModuleDataKey =
   | 'points'
   | 'branches'
   | 'staffUsers'
-  | 'auditLogs';
+  | 'auditLogs'
+  | 'onboardingSetup'
+  | 'branchFeatureToggles'
+  | 'branchStampConfigs';
 
 export async function saveModuleDataInDb<T>(
   uid: string,
@@ -1036,9 +1127,11 @@ export async function saveModuleDataInDb<T>(
 export function subscribeModuleData(
   uid: string,
   onModuleData: (key: ModuleDataKey, items: unknown[]) => void,
-  onFatalError: (err: Error) => void
+  onFatalError: (err: Error) => void,
+  onInitialLoaded?: () => void
 ): () => void {
   const path = `workspaces/${uid}/moduleData`;
+  let initialNotified = false;
   return onSnapshot(
     collection(db, 'workspaces', uid, 'moduleData'),
     (snap) => {
@@ -1048,6 +1141,10 @@ export function subscribeModuleData(
           onModuleData(data.moduleKey as ModuleDataKey, data.items);
         }
       });
+      if (!initialNotified) {
+        initialNotified = true;
+        onInitialLoaded?.();
+      }
     },
     (err) => {
       try {
@@ -1058,3 +1155,4 @@ export function subscribeModuleData(
     }
   );
 }
+

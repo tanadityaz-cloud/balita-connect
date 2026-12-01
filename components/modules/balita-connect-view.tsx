@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
   Bell,
@@ -8,21 +9,19 @@ import {
   CheckCircle2,
   ClipboardList,
   CreditCard,
+  Eye,
   FileDown,
   FileText,
   HeartPulse,
   Home,
+  Loader2,
   Lock,
   MessageCircle,
-  Printer,
   Send,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import {
-  OnlinePaymentModal,
-  type VerifiedOnlineSettlement,
-} from '@/components/online-payment-modal';
+import type { VerifiedOnlineSettlement } from '@/components/online-payment-modal';
 import {
   ChildAvatar,
   Modal,
@@ -32,6 +31,8 @@ import {
 import { cn, formatRupiah, formatShortDate } from '@/lib/utils';
 import type {
   AnecdotalNote,
+  Branch,
+  BranchDocumentStampConfig,
   Child,
   DailyReport,
   DevelopmentalScreening,
@@ -39,7 +40,16 @@ import type {
   ParentMessage,
   SchoolAnnouncement,
   SchoolEvent,
+  StudentReportCard,
 } from '@/lib/types';
+
+const OnlinePaymentModal = dynamic(
+  () =>
+    import('@/components/online-payment-modal').then(
+      (m) => m.OnlinePaymentModal
+    ),
+  { ssr: false }
+);
 
 type ConnectSection =
   | 'beranda'
@@ -54,8 +64,14 @@ type ConnectSection =
 
 interface BalitaConnectViewProps {
   demoMode: boolean;
+  organizationName: string;
+  branch: Branch | null;
+  onlinePaymentEnabled: boolean;
+  manualPaymentInstruction: string;
+  stampConfig?: BranchDocumentStampConfig | null;
   childData: Child | null; // Strictly 1 child scoped for parent isolation (null when empty operational mode)
   publishedReports: DailyReport[]; // Strictly published reports for this 1 child!
+  approvedReportCards: StudentReportCard[];
   screening?: DevelopmentalScreening;
   anecdotalNotes: AnecdotalNote[];
   invoices: Invoice[];
@@ -86,8 +102,14 @@ const CONNECT_TABS: {
 
 export function BalitaConnectView({
   demoMode,
+  organizationName,
+  branch,
+  onlinePaymentEnabled,
+  manualPaymentInstruction,
+  stampConfig,
   childData,
   publishedReports,
+  approvedReportCards,
   screening,
   anecdotalNotes,
   invoices,
@@ -103,8 +125,60 @@ export function BalitaConnectView({
   const [messageInput, setMessageInput] = useState('');
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState('');
 
   const latestReport = publishedReports[0] || null;
+
+  const handleDownloadReceiptPdf = async (inv: Invoice) => {
+    if (!childData) return;
+    setPdfError('');
+    setDownloadingId(inv.id);
+    try {
+      const { downloadReceiptPdf } = await import('@/lib/pdf-export');
+      await downloadReceiptPdf({
+        organizationName,
+        branch,
+        invoice: inv,
+        child: childData,
+        stampConfig,
+        demoMode,
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengunduh berkas PDF kwitansi.'
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleDownloadRaporPdf = async (card: StudentReportCard) => {
+    if (!childData || card.status !== 'terbit') return;
+    setPdfError('');
+    setDownloadingId(card.id);
+    try {
+      const { downloadReportCardPdf } = await import('@/lib/pdf-export');
+      await downloadReportCardPdf({
+        organizationName,
+        branch,
+        reportCard: card,
+        child: childData,
+        stampConfig,
+        demoMode,
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengunduh berkas PDF rapor.'
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   if (!childData) {
     return (
@@ -429,6 +503,57 @@ export function BalitaConnectView({
                 <h3 className="font-display text-base font-bold text-[#16233F]">
                   Perkembangan &amp; Rapor 6 Aspek PAUD
                 </h3>
+
+                {pdfError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[#F6C5C0] bg-[#FDECEA] px-3.5 py-2.5 text-xs font-medium text-[#B3261E]"
+                  >
+                    {pdfError}
+                  </div>
+                )}
+
+                {approvedReportCards.length > 0 && (
+                  <div className="space-y-2.5">
+                    {approvedReportCards.map((card) => (
+                      <div
+                        key={card.id}
+                        className="rounded-2xl border border-[#BCE9D7] bg-[#F4FBF8] p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-[#00695F]">
+                              Rapor Resmi Disetujui · {card.period}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[#5A6B8A]">
+                              Disetujui {card.approvedBy || branch?.principalName || 'Kepala Sekolah'} · Terbit{' '}
+                              {formatShortDate(card.publishedAt || '2026-11-26')}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={downloadingId === card.id}
+                            onClick={() => void handleDownloadRaporPdf(card)}
+                            className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#008F83] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#006F66] disabled:opacity-60"
+                          >
+                            {downloadingId === card.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <FileDown className="h-3.5 w-3.5" />
+                            )}
+                            {downloadingId === card.id
+                              ? 'Membuat PDF...'
+                              : 'Unduh Rapor PDF'}
+                          </button>
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-[#16233F]">
+                          {card.summaryHighlight}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {screening && (
                   <div className="space-y-2.5">
                     {screening.aspects.map((asp) => (
@@ -511,6 +636,25 @@ export function BalitaConnectView({
                 <h3 className="font-display text-base font-bold text-[#16233F]">
                   Tagihan SPP &amp; Kwitansi
                 </h3>
+
+                {pdfError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[#F6C5C0] bg-[#FDECEA] px-3.5 py-2.5 text-xs font-medium text-[#B3261E]"
+                  >
+                    {pdfError}
+                  </div>
+                )}
+
+                {!onlinePaymentEnabled && (
+                  <div className="rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0] p-4 text-xs leading-relaxed text-[#16233F]">
+                    <p className="font-bold text-[#173FAD]">
+                      Instruksi Pembayaran Manual ({branch?.name || 'Cabang Sekolah'})
+                    </p>
+                    <p className="mt-1 text-[#5A6B8A]">{manualPaymentInstruction}</p>
+                  </div>
+                )}
+
                 {invoices.map((inv) => {
                   const meta = getInvoiceStatusMeta(inv.status);
                   return (
@@ -518,31 +662,46 @@ export function BalitaConnectView({
                       key={inv.id}
                       className="rounded-2xl border border-[#E6EAF2] bg-white p-4"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-bold text-[#16233F]">
                             SPP {inv.period}
                           </p>
                           <p className="font-mono text-[11px] text-[#5A6B8A]">
-                            {inv.invoiceNumber}
+                            {inv.invoiceNumber} · Jatuh tempo {formatShortDate(inv.dueDate)}
                           </p>
                         </div>
                         <StatusChip label={meta.label} tone={meta.tone} />
                       </div>
-                      <div className="mt-3 flex items-center justify-between border-t border-[#E6EAF2] pt-3">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6EAF2] pt-3">
                         <span className="font-display text-base font-extrabold tabular-nums text-[#16233F]">
                           {formatRupiah(inv.amount)}
                         </span>
                         {inv.status === 'lunas' ? (
-                          <button
-                            type="button"
-                            onClick={() => setReceiptInvoice(inv)}
-                            className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#F2FBF7] px-3 py-1.5 text-xs font-semibold text-[#0E4D45] border border-[#BCE9D7]"
-                          >
-                            <FileDown className="h-3.5 w-3.5" />
-                            Lihat Kwitansi
-                          </button>
-                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setReceiptInvoice(inv)}
+                              className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E6EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#16233F]"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Lihat
+                            </button>
+                            <button
+                              type="button"
+                              disabled={downloadingId === inv.id}
+                              onClick={() => void handleDownloadReceiptPdf(inv)}
+                              className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3 py-1.5 text-xs font-semibold text-[#0E4D45] disabled:opacity-60"
+                            >
+                              {downloadingId === inv.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <FileDown className="h-3.5 w-3.5" />
+                              )}
+                              Unduh PDF
+                            </button>
+                          </div>
+                        ) : onlinePaymentEnabled ? (
                           <button
                             type="button"
                             onClick={() => setPayingInvoice(inv)}
@@ -551,6 +710,12 @@ export function BalitaConnectView({
                             <CreditCard className="h-3.5 w-3.5" />
                             Bayar SPP Online
                           </button>
+                        ) : (
+                          <span className="text-[11px] font-medium text-[#5A6B8A]">
+                            {inv.status === 'terkonfirmasi'
+                              ? 'Bukti diterima · menunggu verifikasi staf keuangan'
+                              : 'Menunggu pembayaran manual & konfirmasi staf'}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -567,7 +732,7 @@ export function BalitaConnectView({
                     Pesan Resmi ke Guru Kelas
                   </p>
                   <p className="text-[11px] text-[#5A6B8A]">
-                    Ibu Sari Wulandari · Playgroup Cabang Malang
+                    {childData.program} · {branch?.name || 'Cabang Sekolah'}
                   </p>
                 </div>
 
@@ -742,12 +907,13 @@ export function BalitaConnectView({
             <div className="print-receipt rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/50 p-5 text-sm">
               <div className="flex items-center justify-between border-b border-[#E6EAF2] pb-3">
                 <span className="font-display font-bold text-[#173FAD]">
-                  Balita Center Cabang Malang
+                  {branch?.name || organizationName || 'Balita Center'}
                 </span>
                 <StatusChip label="Lunas" tone="teal" />
               </div>
               <div className="mt-3 space-y-2 text-xs">
-                <p>No. Kwitansi: <strong className="font-mono">{receiptInvoice.receiptNumber}</strong></p>
+                <p>No. Kwitansi: <strong className="font-mono">{receiptInvoice.receiptNumber || receiptInvoice.invoiceNumber}</strong></p>
+                <p>Tanggal Lunas: <strong>{formatShortDate(receiptInvoice.paidAt || '2026-11-27')}</strong></p>
                 <p>Siswa: <strong>{childData.fullName}</strong> ({childData.program})</p>
                 <p>Periode: <strong>{receiptInvoice.period}</strong></p>
                 <p className="pt-2 font-display text-lg font-extrabold tabular-nums text-[#173FAD]">
@@ -758,24 +924,40 @@ export function BalitaConnectView({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#173FAD] px-4 py-2 text-xs font-semibold text-white"
+                onClick={() => setReceiptInvoice(null)}
+                className="btn-press inline-flex min-h-[42px] items-center rounded-xl border border-[#E6EAF2] px-4 py-2 text-xs font-semibold text-[#16233F]"
               >
-                <Printer className="h-4 w-4" />
-                Cetak
+                Tutup
+              </button>
+              <button
+                type="button"
+                disabled={downloadingId === receiptInvoice.id}
+                onClick={() => void handleDownloadReceiptPdf(receiptInvoice)}
+                className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#173FAD] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102C7A] disabled:opacity-60"
+              >
+                {downloadingId === receiptInvoice.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="h-4 w-4" />
+                )}
+                {downloadingId === receiptInvoice.id
+                  ? 'Membuat PDF...'
+                  : 'Unduh Kwitansi PDF'}
               </button>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Online SPP Payment Modal inside Balita Connect */}
-      <OnlinePaymentModal
-        invoice={payingInvoice}
-        childName={childData.fullName}
-        onClose={() => setPayingInvoice(null)}
-        onSettled={onCompleteOnlinePayment}
-      />
+      {/* Online SPP Payment Modal inside Balita Connect (only mounted when toggle ON & active) */}
+      {onlinePaymentEnabled && payingInvoice && (
+        <OnlinePaymentModal
+          invoice={payingInvoice}
+          childName={childData.fullName}
+          onClose={() => setPayingInvoice(null)}
+          onSettled={onCompleteOnlinePayment}
+        />
+      )}
     </div>
   );
 }

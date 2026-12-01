@@ -24,6 +24,27 @@ service cloud.firestore {
         && request.auth.token.email.lower() == 'tanadityaz@gmail.com';
     }
 
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string
+        && emailKey.size() >= 5
+        && emailKey.size() <= 254
+        && emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function hasCallerRoleDoc() {
+      return isVerified()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/userRoles/$(callerEmail()));
+    }
+
+    function callerRoleDoc() {
+      return get(/databases/$(database)/documents/userRoles/$(callerEmail())).data;
+    }
+
     function isValidId(id) {
       return id is string
         && id.size() >= 1
@@ -31,12 +52,35 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isWorkspaceOwner(workspaceId) {
-      return isVerified() && request.auth.uid == workspaceId;
+    function isWorkspaceAdmin(workspaceId) {
+      return isValidId(workspaceId) && (
+        isAdmin()
+        || (
+          hasCallerRoleDoc()
+          && callerRoleDoc().active == true
+          && callerRoleDoc().workspaceId == workspaceId
+          && callerRoleDoc().role in ['super_admin', 'owner']
+        )
+      );
     }
 
     function hasWorkspaceAccess(workspaceId) {
-      return isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+      return isValidId(workspaceId) && (
+        isAdmin()
+        || (
+          hasCallerRoleDoc()
+          && callerRoleDoc().active == true
+          && callerRoleDoc().workspaceId == workspaceId
+        )
+      );
+    }
+
+    function isBranchToggleManager(workspaceId) {
+      return isValidId(workspaceId)
+        && hasCallerRoleDoc()
+        && callerRoleDoc().active == true
+        && callerRoleDoc().workspaceId == workspaceId
+        && callerRoleDoc().role in ['owner', 'branch_manager'];
     }
 
     function isStr(val, minLen, maxLen) {
@@ -542,7 +586,10 @@ service cloud.firestore {
         'points',
         'branches',
         'staffUsers',
-        'auditLogs'
+        'auditLogs',
+        'onboardingSetup',
+        'branchFeatureToggles',
+        'branchStampConfigs'
       ];
     }
 
@@ -611,13 +658,105 @@ service cloud.firestore {
         && (!('verifiedByServer' in data) || data.verifiedByServer is bool);
     }
 
+    function isValidUserRoleAssignment(data, emailKey) {
+      return data.keys().hasAll([
+          'email',
+          'workspaceId',
+          'staffId',
+          'name',
+          'role',
+          'branchId',
+          'assignedClasses',
+          'active',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email',
+          'workspaceId',
+          'staffId',
+          'name',
+          'role',
+          'branchId',
+          'assignedClasses',
+          'active',
+          'invitedBy',
+          'updatedAt'
+        ])
+        && data.email == emailKey
+        && isValidEmailKey(data.email)
+        && isValidId(data.workspaceId)
+        && isStr(data.staffId, 1, 128)
+        && isStr(data.name, 1, 120)
+        && data.role in [
+          'super_admin',
+          'owner',
+          'investor',
+          'branch_manager',
+          'kepala_sekolah',
+          'koordinator_akademik',
+          'guru',
+          'staf_keuangan',
+          'staf_hr',
+          'orang_tua'
+        ]
+        && isStr(data.branchId, 1, 64)
+        && data.assignedClasses is list
+        && data.assignedClasses.size() <= 10
+        && data.active is bool
+        && isOptStr(data, 'invitedBy', 254)
+        && isStr(data.updatedAt, 1, 64);
+    }
+
+    // -------------------------------------------------------------------------
+    // Authoritative Operational Role Assignments (assigned by super_admin/owner)
+    // -------------------------------------------------------------------------
+    match /userRoles/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && (
+        isAdmin()
+        || (isVerified() && request.auth.token.email is string && callerEmail() == emailKey)
+        || (resource != null && isWorkspaceAdmin(resource.data.workspaceId))
+      );
+      allow list: if isAdmin()
+        || (
+          hasCallerRoleDoc()
+          && callerRoleDoc().active == true
+          && callerRoleDoc().role in ['super_admin', 'owner']
+        );
+      allow create: if isValidEmailKey(emailKey)
+        && isValidUserRoleAssignment(request.resource.data, emailKey)
+        && isWorkspaceAdmin(request.resource.data.workspaceId)
+        && (
+          emailKey != 'tanadityaz@gmail.com'
+          || (request.resource.data.role == 'super_admin' && request.resource.data.active == true)
+        );
+      allow update: if isValidEmailKey(emailKey)
+        && isValidUserRoleAssignment(request.resource.data, emailKey)
+        && isWorkspaceAdmin(resource.data.workspaceId)
+        && request.resource.data.workspaceId == resource.data.workspaceId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'staffId',
+          'name',
+          'role',
+          'branchId',
+          'assignedClasses',
+          'active',
+          'invitedBy',
+          'updatedAt'
+        ])
+        && (
+          emailKey != 'tanadityaz@gmail.com'
+          || (request.resource.data.role == 'super_admin' && request.resource.data.active == true)
+        );
+      allow delete: if isAdmin() && emailKey != 'tanadityaz@gmail.com';
+    }
+
     // -------------------------------------------------------------------------
     // Workspace Root & Subcollections
     // -------------------------------------------------------------------------
     match /workspaces/{workspaceId} {
       allow get: if hasWorkspaceAccess(workspaceId);
       allow list: if isAdmin();
-      allow create: if hasWorkspaceAccess(workspaceId)
+      allow create: if isWorkspaceAdmin(workspaceId)
         && isValidWorkspace(request.resource.data, workspaceId);
       allow update: if hasWorkspaceAccess(workspaceId)
         && isValidWorkspace(request.resource.data, workspaceId)
@@ -836,10 +975,12 @@ service cloud.firestore {
         allow get, list: if hasWorkspaceAccess(workspaceId);
         allow create: if hasWorkspaceAccess(workspaceId)
           && isValidModuleKey(moduleKey)
-          && isValidModuleData(request.resource.data, workspaceId, moduleKey);
+          && isValidModuleData(request.resource.data, workspaceId, moduleKey)
+          && (moduleKey != 'branchFeatureToggles' || isBranchToggleManager(workspaceId));
         allow update: if hasWorkspaceAccess(workspaceId)
           && isValidModuleKey(moduleKey)
           && isValidModuleData(request.resource.data, workspaceId, moduleKey)
+          && (moduleKey != 'branchFeatureToggles' || isBranchToggleManager(workspaceId))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'items',
             'updatedAt'

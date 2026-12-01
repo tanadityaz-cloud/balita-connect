@@ -1,5 +1,5 @@
-import { BalitaCenterApp } from '@/components/balita-center-app';
+import { BalitaCenterEntry } from '@/components/balita-center-entry';
 
 export default function HomePage() {
-  return <BalitaCenterApp />;
+  return <BalitaCenterEntry />;
 }

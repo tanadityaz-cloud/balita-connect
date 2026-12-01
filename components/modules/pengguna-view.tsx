@@ -2,15 +2,23 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  MailPlus,
   Pencil,
-  Plus,
   Search,
   ShieldCheck,
   UserCog,
 } from 'lucide-react';
 import { EmptyState, Modal, StatusChip } from '@/components/ui-primitives';
-import { hasPermission, isSuperAdminEmail, PERMISSIONS } from '@/lib/rbac';
-import { RBAC_ROLES_PRD as RBAC_ROLES } from '@/lib/seed-data';
+import { normalizeAccountEmail } from '@/lib/account-access';
+import {
+  canViewAllBranches,
+  hasPermission,
+  isSuperAdminEmail,
+  PERMISSIONS,
+  ROLE_ORDER,
+  ROLE_PERMISSIONS,
+  ROLE_SPECS,
+} from '@/lib/rbac';
 import { getInitials } from '@/lib/utils';
 import type {
   Branch,
@@ -44,13 +52,14 @@ export function PenggunaView({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [branchId, setBranchId] = useState(branches[0]?.id || 'cabang-malang');
-  const [rbacKey, setRbacKey] = useState('guru');
+  const [rbacKey, setRbacKey] = useState<DemoRole>('guru');
   const [assignedClasses, setAssignedClasses] = useState<ProgramLevel[]>(['Playgroup']);
   const [baseSalary, setBaseSalary] = useState('3500000');
   const [active, setActive] = useState(true);
   const [formError, setFormError] = useState('');
 
   const canManage = hasPermission(demoRole, PERMISSIONS.USERS_MANAGE);
+  const selectedRoleMultiBranch = canViewAllBranches(rbacKey);
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -77,7 +86,7 @@ export function PenggunaView({
     setName('');
     setEmail('');
     setBranchId(
-      activeBranchId === 'all' ? branches[0]?.id || 'cabang-malang' : activeBranchId
+      activeBranchId === 'all' ? branches[0]?.id || 'all' : activeBranchId
     );
     setRbacKey('guru');
     setAssignedClasses(['Playgroup']);
@@ -92,12 +101,27 @@ export function PenggunaView({
     setName(member.name);
     setEmail(member.email);
     setBranchId(member.branchId);
-    setRbacKey(member.rbacKey);
+    const resolvedRole = (
+      ROLE_ORDER.includes(member.rbacKey as DemoRole) ? member.rbacKey : 'guru'
+    ) as DemoRole;
+    setRbacKey(resolvedRole);
     setAssignedClasses(member.assignedClasses);
     setBaseSalary(String(member.baseSalary));
     setActive(member.active !== false);
     setFormError('');
     setModalOpen(true);
+  };
+
+  const handleRoleSelectChange = (nextRole: DemoRole) => {
+    setRbacKey(nextRole);
+    if (canViewAllBranches(nextRole)) {
+      setBranchId('all');
+    } else if (branchId === 'all' && branches.length > 0) {
+      setBranchId(branches[0].id);
+    }
+    if (nextRole === 'guru' && assignedClasses.length === 0) {
+      setAssignedClasses(['Playgroup']);
+    }
   };
 
   const toggleClass = (prog: ProgramLevel) => {
@@ -108,23 +132,50 @@ export function PenggunaView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) {
-      setFormError('Nama staf dan alamat email wajib diisi.');
+    const normalizedEmail = normalizeAccountEmail(email);
+    if (!name.trim() || !normalizedEmail) {
+      setFormError('Nama lengkap dan alamat email Google wajib diisi.');
       return;
     }
-    const roleSpec =
-      RBAC_ROLES.find((r) => r.key === rbacKey) || RBAC_ROLES[4];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setFormError('Format alamat email tidak valid. Gunakan email Google aktif pengguna.');
+      return;
+    }
+    if (
+      !editingStaff &&
+      staffList.some((s) => normalizeAccountEmail(s.email) === normalizedEmail)
+    ) {
+      setFormError(
+        `Email ${normalizedEmail} sudah terdaftar. Gunakan tombol Edit pada baris pengguna tersebut untuk mengubah peran.`
+      );
+      return;
+    }
+    if (rbacKey === 'guru' && assignedClasses.length === 0) {
+      setFormError(
+        'Untuk peran Guru, pilih minimal 1 kelas ampu agar data anak terisolasi sesuai kelasnya.'
+      );
+      return;
+    }
+    if (!canViewAllBranches(rbacKey) && branchId === 'all' && branches.length > 0) {
+      setFormError('Pilih satu cabang penempatan khusus untuk peran ini.');
+      return;
+    }
+
+    const roleSpec = ROLE_SPECS[rbacKey];
     const saved: StaffMember = {
       id: editingStaff?.id || `staf-${Date.now()}`,
-      branchId,
+      branchId: canViewAllBranches(rbacKey) ? branchId || 'all' : branchId,
       name: name.trim(),
       roleLabel: roleSpec.label,
-      rbacKey: roleSpec.key,
-      assignedClasses,
+      rbacKey,
+      assignedClasses:
+        rbacKey === 'guru' || rbacKey === 'koordinator_akademik'
+          ? assignedClasses
+          : [],
       attendanceToday: editingStaff?.attendanceToday || 'Hadir',
       checkInTime: editingStaff?.checkInTime || '07:30',
       baseSalary: Math.max(Number(baseSalary) || 3500000, 1000000),
-      email: email.trim(),
+      email: normalizedEmail,
       active,
     };
     onSaveStaff(saved, !editingStaff);
@@ -141,13 +192,13 @@ export function PenggunaView({
       <section className="flex flex-col gap-4 rounded-2xl border border-[#E6EAF2] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-[#008F83]">
-            Manajemen Akun & Hak Akses RBAC
+            Manajemen Akun Operasional &amp; Penugasan Peran RBAC
           </p>
           <h2 className="mt-1 font-display text-xl font-bold text-[#16233F]">
-            Pengguna Staf & Penugasan Peran (10 Peran PRD)
+            Undang Staf &amp; Tetapkan Peran Akun Asli
           </h2>
           <p className="mt-1 text-sm text-[#5A6B8A]">
-            Kelola akun staf, penetapan cabang, peran RBAC, kelas ampu, serta status aktif akun.
+            Owner dan Super Admin mengundang staf dengan alamat email Google, menetapkan peran, cabang, kelas ampu, atau menonaktifkan akun. Setiap perubahan peran langsung tercatat di Jejak Audit.
           </p>
         </div>
 
@@ -157,8 +208,8 @@ export function PenggunaView({
             onClick={openCreate}
             className="btn-press inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#173FAD] px-4 text-sm font-semibold text-white hover:bg-[#102C7A]"
           >
-            <Plus className="h-4 w-4" />
-            Tambah Pengguna Staf
+            <MailPlus className="h-4 w-4" />
+            Undang Staf (Email)
           </button>
         )}
       </section>
@@ -172,7 +223,7 @@ export function PenggunaView({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Cari akun pengguna"
-            placeholder="Cari nama staf, email, atau peran..."
+            placeholder="Cari nama staf, email Google, atau peran..."
             className="h-11 w-full rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/60 pl-9 pr-3 text-sm text-[#16233F] focus:border-[#173FAD] focus:bg-white focus:outline-none"
           />
         </div>
@@ -186,10 +237,10 @@ export function PenggunaView({
             onChange={(e) => setRoleFilter(e.target.value)}
             className="h-11 w-full rounded-xl border border-[#E6EAF2] bg-white px-3 text-sm font-medium text-[#16233F]"
           >
-            <option value="all">Semua Peran RBAC</option>
-            {RBAC_ROLES.filter((r) => r.key !== 'orang_tua').map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.label}
+            <option value="all">Semua Peran RBAC ({ROLE_ORDER.length} peran)</option>
+            {ROLE_ORDER.map((rKey) => (
+              <option key={rKey} value={rKey}>
+                {ROLE_SPECS[rKey].label}
               </option>
             ))}
           </select>
@@ -200,8 +251,20 @@ export function PenggunaView({
       {filteredStaff.length === 0 ? (
         <EmptyState
           icon={UserCog}
-          title="Belum ada pengguna staf di filter ini"
-          description="Ubah filter peran atau tambahkan akun staf baru untuk cabang ini."
+          title="Belum ada pengguna di filter ini"
+          description="Undang staf baru lewat tombol Undang Staf (Email) agar mereka bisa masuk ke Mode Operasional sesuai peran dan kelasnya."
+          action={
+            canManage ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-4 text-sm font-semibold text-white hover:bg-[#102C7A]"
+              >
+                <MailPlus className="h-4 w-4" />
+                Undang Staf Pertama
+              </button>
+            ) : undefined
+          }
         />
       ) : (
         <section className="overflow-hidden rounded-2xl border border-[#E6EAF2] bg-white">
@@ -209,7 +272,7 @@ export function PenggunaView({
             <table className="w-full min-w-[720px] text-left text-sm">
               <thead className="bg-[#FFF9F0] text-xs font-semibold text-[#5A6B8A]">
                 <tr>
-                  <th className="px-5 py-3">Pengguna</th>
+                  <th className="px-5 py-3">Pengguna (Email Google)</th>
                   <th className="px-4 py-3">Peran RBAC</th>
                   <th className="px-4 py-3">Cabang</th>
                   <th className="px-4 py-3">Kelas Ampu</th>
@@ -221,7 +284,10 @@ export function PenggunaView({
                 {filteredStaff.map((member) => {
                   const branch = branches.find((b) => b.id === member.branchId);
                   const isActive = member.active !== false;
-                  const roleSpec = RBAC_ROLES.find((r) => r.key === member.rbacKey);
+                  const roleKey = ROLE_ORDER.includes(member.rbacKey as DemoRole)
+                    ? (member.rbacKey as DemoRole)
+                    : null;
+                  const permCount = roleKey ? ROLE_PERMISSIONS[roleKey].length : 0;
                   const isPrimarySuperAdmin = isSuperAdminEmail(member.email);
                   return (
                     <tr key={member.id} className="hover:bg-[#FFF9F0]/50">
@@ -232,22 +298,26 @@ export function PenggunaView({
                           </span>
                           <div>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="font-semibold text-[#16233F]">{member.name}</p>
+                              <p className="font-semibold text-[#16233F]">
+                                {member.name}
+                              </p>
                               {isPrimarySuperAdmin && (
                                 <span className="rounded-md bg-[#E8F8F4] px-2 py-0.5 text-[10px] font-semibold text-[#00695F]">
                                   Super Admin Utama
                                 </span>
                               )}
                             </div>
-                            <p className="font-mono text-xs text-[#5A6B8A]">{member.email}</p>
+                            <p className="font-mono text-xs text-[#5A6B8A]">
+                              {member.email}
+                            </p>
                           </div>
                         </div>
                       </td>
                       <td className="px-4 py-4">
                         <StatusChip label={member.roleLabel} tone="blue" />
-                        {roleSpec && (
+                        {permCount > 0 && (
                           <p className="mt-1 text-[11px] text-[#5A6B8A]">
-                            {roleSpec.permissionCount} izin akses
+                            {permCount}/23 izin akses
                           </p>
                         )}
                       </td>
@@ -282,7 +352,7 @@ export function PenggunaView({
                                 className="btn-press inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#E6EAF2] bg-white px-3 text-xs font-semibold text-[#173FAD] hover:bg-[#F4F8FD]"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
-                                Edit
+                                Ubah Peran
                               </button>
                               <button
                                 type="button"
@@ -304,24 +374,34 @@ export function PenggunaView({
         </section>
       )}
 
-      {/* Create / Edit Modal */}
+      {/* Invite / Edit Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingStaff ? 'Ubah Akun & Peran Staf' : 'Tambah Akun Staf Baru'}
-        subtitle="Hak akses otomatis mengikuti matriks 10 peran RBAC Balita Center."
+        title={
+          editingStaff
+            ? 'Ubah Peran, Cabang & Status Akun'
+            : 'Undang Staf Baru (Email Google)'
+        }
+        subtitle="Setelah disimpan, pengguna langsung bisa masuk dengan akun Google miliknya dan otomatis mendapat peran ini."
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           {formError && (
-            <div className="rounded-xl border border-[#F2C6C4] bg-[#FDECEA] px-3.5 py-2.5 text-xs font-medium text-[#B3261E]">
+            <div
+              role="alert"
+              className="rounded-xl border border-[#F2C6C4] bg-[#FDECEA] px-3.5 py-2.5 text-xs font-medium text-[#B3261E]"
+            >
               {formError}
             </div>
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="usr-name" className="block text-xs font-semibold text-[#16233F]">
-                Nama Lengkap Staf
+              <label
+                htmlFor="usr-name"
+                className="block text-xs font-semibold text-[#16233F]"
+              >
+                Nama Lengkap Pengguna
               </label>
               <input
                 id="usr-name"
@@ -333,23 +413,52 @@ export function PenggunaView({
               />
             </div>
             <div>
-              <label htmlFor="usr-email" className="block text-xs font-semibold text-[#16233F]">
-                Email Kerja
+              <label
+                htmlFor="usr-email"
+                className="block text-xs font-semibold text-[#16233F]"
+              >
+                Email Google Akun
               </label>
               <input
                 id="usr-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@balitacenter.sch.id"
-                className="mt-1.5 h-11 w-full rounded-xl border border-[#E6EAF2] px-3 text-sm text-[#16233F]"
+                disabled={Boolean(editingStaff)}
+                placeholder="email.staf@gmail.com"
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E6EAF2] px-3 text-sm text-[#16233F] disabled:bg-[#F4F6FA] disabled:text-[#5A6B8A]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="usr-branch" className="block text-xs font-semibold text-[#16233F]">
+              <label
+                htmlFor="usr-role"
+                className="block text-xs font-semibold text-[#16233F]"
+              >
+                Peran RBAC
+              </label>
+              <select
+                id="usr-role"
+                value={rbacKey}
+                onChange={(e) =>
+                  handleRoleSelectChange(e.target.value as DemoRole)
+                }
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E6EAF2] bg-white px-3 text-sm text-[#16233F]"
+              >
+                {ROLE_ORDER.map((rKey) => (
+                  <option key={rKey} value={rKey}>
+                    {ROLE_SPECS[rKey].label} ({ROLE_PERMISSIONS[rKey].length} izin)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="usr-branch"
+                className="block text-xs font-semibold text-[#16233F]"
+              >
                 Cabang Penempatan
               </label>
               <select
@@ -358,26 +467,12 @@ export function PenggunaView({
                 onChange={(e) => setBranchId(e.target.value)}
                 className="mt-1.5 h-11 w-full rounded-xl border border-[#E6EAF2] bg-white px-3 text-sm text-[#16233F]"
               >
+                {(selectedRoleMultiBranch || branches.length === 0) && (
+                  <option value="all">Semua Cabang</option>
+                )}
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.shortName}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="usr-role" className="block text-xs font-semibold text-[#16233F]">
-                Peran RBAC
-              </label>
-              <select
-                id="usr-role"
-                value={rbacKey}
-                onChange={(e) => setRbacKey(e.target.value)}
-                className="mt-1.5 h-11 w-full rounded-xl border border-[#E6EAF2] bg-white px-3 text-sm text-[#16233F]"
-              >
-                {RBAC_ROLES.filter((r) => r.key !== 'orang_tua').map((r) => (
-                  <option key={r.key} value={r.key}>
-                    {r.label} ({r.permissionCount} izin)
                   </option>
                 ))}
               </select>
@@ -386,7 +481,10 @@ export function PenggunaView({
 
           <div>
             <p className="text-xs font-semibold text-[#16233F]">
-              Kelas Ampu (opsional untuk Guru / Koordinator)
+              Kelas Ampu{' '}
+              {rbacKey === 'guru'
+                ? '(Wajib minimal 1 kelas untuk Guru)'
+                : '(Opsional untuk Koordinator Akademik)'}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {PROGRAMS.map((prog) => {
@@ -396,6 +494,7 @@ export function PenggunaView({
                     key={prog}
                     type="button"
                     onClick={() => toggleClass(prog)}
+                    aria-pressed={checked}
                     className={`min-h-[40px] rounded-xl border px-3 text-xs font-semibold ${
                       checked
                         ? 'border-[#008F83] bg-[#E8F8F4] text-[#00695F]'
@@ -409,10 +508,22 @@ export function PenggunaView({
             </div>
           </div>
 
+          {editingStaff && (
+            <label className="flex items-center gap-2.5 rounded-xl border border-[#E6EAF2] bg-white px-3.5 py-2.5 text-xs font-medium text-[#16233F]">
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+                className="h-4 w-4 rounded border-[#D8D2C8] text-[#173FAD]"
+              />
+              <span>Akun aktif (bila tidak dicentang, pengguna tidak dapat masuk ke sistem)</span>
+            </label>
+          )}
+
           <div className="flex items-center gap-2 rounded-xl bg-[#FFF9F0] p-3 text-xs text-[#5A6B8A]">
             <ShieldCheck className="h-4 w-4 shrink-0 text-[#008F83]" />
             <span>
-              Semua perubahan peran dan akun staf otomatis tercatat di modul Audit.
+              Undangan email, perubahan peran, penugasan cabang/kelas, dan penonaktifan akun otomatis menulis entri sebelum-sesudah di modul Audit.
             </span>
           </div>
 
@@ -426,9 +537,9 @@ export function PenggunaView({
             </button>
             <button
               type="submit"
-              className="btn-press inline-flex min-h-[44px] items-center rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white"
+              className="btn-press inline-flex min-h-[44px] items-center rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white hover:bg-[#102C7A]"
             >
-              Simpan Akun Staf
+              {editingStaff ? 'Simpan Perubahan Peran' : 'Kirim Undangan & Simpan'}
             </button>
           </div>
         </form>

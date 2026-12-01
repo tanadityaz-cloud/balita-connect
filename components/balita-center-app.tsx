@@ -1,57 +1,43 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Loader2,
+  Lock,
+  LogOut,
+  RefreshCw,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { LoginScreen } from '@/components/login-screen';
 import type { VerifiedOnlineSettlement } from '@/components/online-payment-modal';
-import { DashboardView } from '@/components/modules/dashboard-view';
-import { ChildrenView } from '@/components/modules/children-view';
-import { AdmissionView } from '@/components/modules/admission-view';
-import {
-  DailyReportsView,
-  type SaveReportResult,
-} from '@/components/modules/daily-reports-view';
-import { AcademicView } from '@/components/modules/academic-view';
-import {
-  FinanceView,
-  type CashBookDraftInput,
-} from '@/components/modules/finance-view';
-import { HrView } from '@/components/modules/hr-view';
-import { BalitaConnectView } from '@/components/modules/balita-connect-view';
-import { AilsaView } from '@/components/modules/ailsa-view';
-import {
-  SettingsView,
-  type SaveLlmConfigInput,
-} from '@/components/modules/settings-view';
-import { BahanAjarView } from '@/components/modules/bahan-ajar-view';
-import { AnekdotalView } from '@/components/modules/anekdotal-view';
-import { MinatBakatView } from '@/components/modules/minat-bakat-view';
-import { SkriningView } from '@/components/modules/skrining-view';
-import { RaporView } from '@/components/modules/rapor-view';
-import { AbsensiView } from '@/components/modules/absensi-view';
-import { KalenderView } from '@/components/modules/kalender-view';
-import { EventView } from '@/components/modules/event-view';
-import { KomunikasiView } from '@/components/modules/komunikasi-view';
-import { SuratView } from '@/components/modules/surat-view';
-import { PeraturanView } from '@/components/modules/peraturan-view';
-import { MasukanView } from '@/components/modules/masukan-view';
-import { RefleksiView } from '@/components/modules/refleksi-view';
-import { PapanPoinView } from '@/components/modules/papan-poin-view';
-import { PortalGuruView } from '@/components/modules/portal-guru-view';
-import { LaporanView } from '@/components/modules/laporan-view';
-import { InvestorView } from '@/components/modules/investor-view';
-import { CabangView } from '@/components/modules/cabang-view';
-import { PenggunaView } from '@/components/modules/pengguna-view';
-import { AuditView } from '@/components/modules/audit-view';
+import type { SaveReportResult } from '@/components/modules/daily-reports-view';
+import type { CashBookDraftInput } from '@/components/modules/finance-view';
+import type { SaveLlmConfigInput } from '@/components/modules/settings-view';
 import { auth, testConnection } from '@/lib/firebase';
+import {
+  isChildAllowedForRole,
+  normalizeAccountEmail,
+  resolveOperationalAccountAccess,
+  scopeChildrenForRole,
+  type OperationalAccessResolution,
+} from '@/lib/account-access';
+import {
+  canManageBranchFeatureToggles,
+  canManageBranchStampConfig,
+  resolveBranchFeatureToggles,
+  resolveBranchStampConfig,
+  resolveManualPaymentInstruction,
+} from '@/lib/branch-features';
 import {
   canAccessSection,
   canViewAllBranches,
-  createPrimarySuperAdminStaff,
   getAllowedSections,
   getPermissionSpec,
   hasPermission,
@@ -67,6 +53,7 @@ import {
   createBulkInvoicesInDb,
   deleteEventInDb,
   ensureWorkspaceInitialized,
+  getUserRoleAssignmentInDb,
   saveAnecdotalNoteInDb,
   saveAuditLogInDb,
   saveCashBookEntryInDb,
@@ -80,62 +67,59 @@ import {
   setKnowledgePendingInDb,
   settleInvoiceAndCashBookInDb,
   subscribeModuleData,
+  subscribeUserRoleAssignment,
   subscribeWorkspace,
   updateChildAttendanceInDb,
   updateEventRsvpInDb,
   updateLeadStageInDb,
   updateLeaveStatusInDb,
   updateWorkspaceSettingsInDb,
+  upsertUserRoleAssignmentInDb,
   type ModuleDataKey,
 } from '@/lib/firestore-store';
 import { buildAuditDiffEntryServer } from '@/lib/server-rules';
+import {
+  buildOfficialFeesKnowledgeEntry,
+  canAccessOnboardingStep,
+  createEmptyOnboardingSetupState,
+  getHighestUnlockedStep,
+  normalizeOnboardingSetupState,
+  OFFICIAL_FEES_KB_ID,
+  slugifyBranchId,
+  validateOnboardingStep1,
+  validateOnboardingStep2,
+  validateOnboardingStep3,
+  validateOnboardingStep4,
+  validateOnboardingStep5,
+} from '@/lib/onboarding-setup';
 import { LLM_PROVIDER_PRESETS } from '@/lib/llm-presets';
-import {
-  INITIAL_ANECDOTAL_NOTES,
-  INITIAL_ANNOUNCEMENTS,
-  INITIAL_BRANCHES,
-  INITIAL_CASHBOOK,
-  INITIAL_CHILDREN,
-  INITIAL_EVENTS,
-  INITIAL_INVOICES,
-  INITIAL_KNOWLEDGE_BASE,
-  INITIAL_LEADS,
-  INITIAL_LEAVE_REQUESTS,
-  INITIAL_MATERIALS,
-  INITIAL_MESSAGES,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_ORGANIZATION,
-  INITIAL_REPORTS,
-  INITIAL_SCREENINGS,
-  INITIAL_STAFF,
-} from '@/lib/seed-data';
-import {
-  INITIAL_AUDIT_LOGS,
-  INITIAL_LETTERS,
-  INITIAL_PARENT_FEEDBACKS,
-  INITIAL_POINT_AWARDS,
-  INITIAL_REPORT_CARDS,
-  INITIAL_SCHOOL_RULES,
-  INITIAL_TALENT_OBSERVATIONS,
-  INITIAL_TEACHER_REFLECTIONS,
-} from '@/lib/extended-seed-data';
 import type {
   AdmissionLead,
   AnecdotalNote,
   AuditLogEntry,
   Branch,
+  BranchDocumentStampConfig,
+  BranchExtraFeatureToggles,
   CashBookEntry,
   Child,
   ClassPointAward,
   DailyReport,
   DemoRole,
   DevelopmentalScreening,
+  ExtraFeatureToggleKey,
   Invoice,
   KnowledgeEntry,
   LeadStage,
   LeaveRequest,
   NavSectionId,
   NotificationItem,
+  OnboardingAcademicPeriodData,
+  OnboardingInitialUsersData,
+  OnboardingOfficialFeesData,
+  OnboardingOrgBranchData,
+  OnboardingProgramConfig,
+  OnboardingSetupState,
+  OnboardingStepNumber,
   ParentFeedback,
   ParentMessage,
   ProgramLevel,
@@ -150,6 +134,144 @@ import type {
   TeacherReflection,
   TeachingMaterial,
 } from '@/lib/types';
+
+function ModuleLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#E6EAF2] bg-white p-8 text-center"
+    >
+      <Loader2 className="h-6 w-6 animate-spin text-[#173FAD]" />
+      <p className="text-sm font-medium text-[#16233F]">Memuat modul aktif...</p>
+    </div>
+  );
+}
+
+const OnboardingWizard = dynamic(
+  () => import('@/components/onboarding-wizard').then((m) => m.OnboardingWizard),
+  { ssr: false }
+);
+const DashboardView = dynamic(
+  () => import('@/components/modules/dashboard-view').then((m) => m.DashboardView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const ChildrenView = dynamic(
+  () => import('@/components/modules/children-view').then((m) => m.ChildrenView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AdmissionView = dynamic(
+  () => import('@/components/modules/admission-view').then((m) => m.AdmissionView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const DailyReportsView = dynamic(
+  () => import('@/components/modules/daily-reports-view').then((m) => m.DailyReportsView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AcademicView = dynamic(
+  () => import('@/components/modules/academic-view').then((m) => m.AcademicView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const FinanceView = dynamic(
+  () => import('@/components/modules/finance-view').then((m) => m.FinanceView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const HrView = dynamic(
+  () => import('@/components/modules/hr-view').then((m) => m.HrView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const BalitaConnectView = dynamic(
+  () => import('@/components/modules/balita-connect-view').then((m) => m.BalitaConnectView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AilsaView = dynamic(
+  () => import('@/components/modules/ailsa-view').then((m) => m.AilsaView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const SettingsView = dynamic(
+  () => import('@/components/modules/settings-view').then((m) => m.SettingsView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const BahanAjarView = dynamic(
+  () => import('@/components/modules/bahan-ajar-view').then((m) => m.BahanAjarView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AnekdotalView = dynamic(
+  () => import('@/components/modules/anekdotal-view').then((m) => m.AnekdotalView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const MinatBakatView = dynamic(
+  () => import('@/components/modules/minat-bakat-view').then((m) => m.MinatBakatView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const SkriningView = dynamic(
+  () => import('@/components/modules/skrining-view').then((m) => m.SkriningView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const RaporView = dynamic(
+  () => import('@/components/modules/rapor-view').then((m) => m.RaporView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AbsensiView = dynamic(
+  () => import('@/components/modules/absensi-view').then((m) => m.AbsensiView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const KalenderView = dynamic(
+  () => import('@/components/modules/kalender-view').then((m) => m.KalenderView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const EventView = dynamic(
+  () => import('@/components/modules/event-view').then((m) => m.EventView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const KomunikasiView = dynamic(
+  () => import('@/components/modules/komunikasi-view').then((m) => m.KomunikasiView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const SuratView = dynamic(
+  () => import('@/components/modules/surat-view').then((m) => m.SuratView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const PeraturanView = dynamic(
+  () => import('@/components/modules/peraturan-view').then((m) => m.PeraturanView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const MasukanView = dynamic(
+  () => import('@/components/modules/masukan-view').then((m) => m.MasukanView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const RefleksiView = dynamic(
+  () => import('@/components/modules/refleksi-view').then((m) => m.RefleksiView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const PapanPoinView = dynamic(
+  () => import('@/components/modules/papan-poin-view').then((m) => m.PapanPoinView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const PortalGuruView = dynamic(
+  () => import('@/components/modules/portal-guru-view').then((m) => m.PortalGuruView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const LaporanView = dynamic(
+  () => import('@/components/modules/laporan-view').then((m) => m.LaporanView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const InvestorView = dynamic(
+  () => import('@/components/modules/investor-view').then((m) => m.InvestorView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const CabangView = dynamic(
+  () => import('@/components/modules/cabang-view').then((m) => m.CabangView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const PenggunaView = dynamic(
+  () => import('@/components/modules/pengguna-view').then((m) => m.PenggunaView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
+const AuditView = dynamic(
+  () => import('@/components/modules/audit-view').then((m) => m.AuditView),
+  { ssr: false, loading: ModuleLoadingFallback }
+);
 
 const PAGE_TITLES: Record<NavSectionId, string> = {
   dasbor: 'Dasbor Operasional',
@@ -219,6 +341,9 @@ interface WorkspaceDataBundle {
   reflections: TeacherReflection[];
   pointAwards: ClassPointAward[];
   auditLogs: AuditLogEntry[];
+  onboardingSetup: OnboardingSetupState;
+  branchFeatureToggles: BranchExtraFeatureToggles[];
+  branchStampConfigs: BranchDocumentStampConfig[];
 }
 
 function createEmptyWorkspaceData(): WorkspaceDataBundle {
@@ -248,49 +373,48 @@ function createEmptyWorkspaceData(): WorkspaceDataBundle {
     reflections: [],
     pointAwards: [],
     auditLogs: [],
+    onboardingSetup: createEmptyOnboardingSetupState(),
+    branchFeatureToggles: [],
+    branchStampConfigs: [],
   };
 }
 
-function createDemoSeedWorkspaceData(): WorkspaceDataBundle {
-  return {
-    organizationName: INITIAL_ORGANIZATION.name,
-    childrenList: [...INITIAL_CHILDREN],
-    leads: [...INITIAL_LEADS],
-    reports: [...INITIAL_REPORTS],
-    invoices: [...INITIAL_INVOICES],
-    cashBook: [...INITIAL_CASHBOOK],
-    anecdotalNotes: [...INITIAL_ANECDOTAL_NOTES],
-    leaveRequests: [...INITIAL_LEAVE_REQUESTS],
-    parentMessages: [...INITIAL_MESSAGES],
-    events: [...INITIAL_EVENTS],
-    knowledgeBase: [...INITIAL_KNOWLEDGE_BASE],
-    notifications: [...INITIAL_NOTIFICATIONS],
-    branches: [...INITIAL_BRANCHES],
-    staffList: [createPrimarySuperAdminStaff('Super Admin', 'tanadityaz@gmail.com'), ...INITIAL_STAFF],
-    materials: [...INITIAL_MATERIALS],
-    screenings: [...INITIAL_SCREENINGS],
-    announcements: [...INITIAL_ANNOUNCEMENTS],
-    talentObservations: [...INITIAL_TALENT_OBSERVATIONS],
-    reportCards: [...INITIAL_REPORT_CARDS],
-    letters: [...INITIAL_LETTERS],
-    schoolRules: [...INITIAL_SCHOOL_RULES],
-    feedbacks: [...INITIAL_PARENT_FEEDBACKS],
-    reflections: [...INITIAL_TEACHER_REFLECTIONS],
-    pointAwards: [...INITIAL_POINT_AWARDS],
-    auditLogs: [...INITIAL_AUDIT_LOGS],
-  };
+async function loadDemoSeedWorkspaceData(): Promise<WorkspaceDataBundle> {
+  const { createDemoSeedWorkspaceBundle } = await import('@/lib/demo-seed-bundle');
+  return createDemoSeedWorkspaceBundle();
 }
 
-function BalitaCenterWorkspace() {
+interface BalitaCenterAppProps {
+  initialDemoRole?: DemoRole | null;
+  onExitDemoToLogin?: () => void;
+}
+
+function BalitaCenterWorkspace({
+  initialDemoRole = null,
+  onExitDemoToLogin,
+}: BalitaCenterAppProps) {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const initialDemoBootstrappedRef = useRef(false);
+  const [roleCheckReady, setRoleCheckReady] = useState(false);
+  const [roleRecheckTick, setRoleRecheckTick] = useState(0);
+  const [operationalAccess, setOperationalAccess] =
+    useState<OperationalAccessResolution | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [moduleDataInitialLoaded, setModuleDataInitialLoaded] = useState(false);
+  const [onboardingWizardOpen, setOnboardingWizardOpen] = useState(false);
+  const [onboardingDismissedThisSession, setOnboardingDismissedThisSession] =
+    useState(false);
+  const [onboardingRequestedStep, setOnboardingRequestedStep] = useState<
+    OnboardingStepNumber | undefined
+  >(undefined);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Strict Data Honesty: Mode Demo starts OFF by default; operational mode starts completely empty.
   const [demoMode, setDemoMode] = useState<boolean>(false);
+  const [selectedLoginDemoRole, setSelectedLoginDemoRole] =
+    useState<DemoRole>('kepala_sekolah');
   const [demoRole, setDemoRole] = useState<DemoRole>('super_admin');
-  const explicitLoginRoleRef = useRef(false);
   const [activeBranchId, setActiveBranchId] = useState<string>('all');
   const [activeSection, setActiveSection] = useState<NavSectionId>('dasbor');
   const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
@@ -312,8 +436,13 @@ function BalitaCenterWorkspace() {
   // Isolated in-memory Demo Sandbox state (ONLY populated when demoMode is explicitly ON)
   const [demoData, setDemoData] = useState<WorkspaceDataBundle | null>(null);
 
+  const activeWorkspaceId =
+    operationalAccess?.status === 'authorized'
+      ? operationalAccess.workspaceId || authUser?.uid || ''
+      : '';
+
   const activeData = useMemo<WorkspaceDataBundle>(
-    () => (demoMode ? demoData ?? createDemoSeedWorkspaceData() : realData),
+    () => (demoMode ? demoData ?? createEmptyWorkspaceData() : realData),
     [demoMode, demoData, realData]
   );
 
@@ -343,10 +472,37 @@ function BalitaCenterWorkspace() {
     reflections,
     pointAwards,
     auditLogs,
+    onboardingSetup,
+    branchFeatureToggles,
+    branchStampConfigs,
   } = activeData;
+
+  const canManageOnboarding =
+    demoRole === 'super_admin' ||
+    demoRole === 'owner' ||
+    demoRole === 'branch_manager' ||
+    demoRole === 'kepala_sekolah';
+
+  const officialFeesKbStatus = useMemo<
+    'aktif' | 'menunggu_persetujuan' | 'belum_ada'
+  >(() => {
+    const kbId = onboardingSetup.officialFees.knowledgeEntryId || OFFICIAL_FEES_KB_ID;
+    const entry = knowledgeBase.find((k) => k.id === kbId);
+    if (!entry) return 'belum_ada';
+    return entry.status;
+  }, [knowledgeBase, onboardingSetup.officialFees.knowledgeEntryId]);
 
   const currentPersona = useMemo(() => {
     const base = ROLE_SPECS[demoRole];
+    if (!demoMode && operationalAccess?.status === 'authorized') {
+      return {
+        ...base,
+        userName:
+          operationalAccess.displayName ||
+          authUser?.displayName?.trim() ||
+          base.userName,
+      };
+    }
     if (demoRole === 'super_admin' && isSuperAdminEmail(authUser?.email)) {
       return {
         ...base,
@@ -354,7 +510,22 @@ function BalitaCenterWorkspace() {
       };
     }
     return base;
-  }, [demoRole, authUser]);
+  }, [demoMode, demoRole, operationalAccess, authUser]);
+
+  const effectiveAssignedClasses = useMemo<ProgramLevel[]>(() => {
+    if (!demoMode) {
+      return operationalAccess?.status === 'authorized'
+        ? operationalAccess.assignedClasses
+        : [];
+    }
+    if (demoRole === 'guru') {
+      const demoGuru = staffList.find(
+        (s) => s.rbacKey === 'guru' && s.assignedClasses.length > 0
+      );
+      return demoGuru?.assignedClasses || ['Toddler', 'Playgroup'];
+    }
+    return [];
+  }, [demoMode, operationalAccess, demoRole, staffList]);
 
   // Toast feedback (success or RBAC error)
   const [toast, setToast] = useState<{
@@ -375,23 +546,130 @@ function BalitaCenterWorkspace() {
       setAuthUser(user);
       setAuthReady(true);
       if (!user) {
+        setOperationalAccess(null);
+        setRoleCheckReady(false);
         setWorkspaceReady(false);
+        setModuleDataInitialLoaded(false);
+        setOnboardingWizardOpen(false);
+        setOnboardingDismissedThisSession(false);
         setRealData(createEmptyWorkspaceData());
-        setDemoMode(false);
-        explicitLoginRoleRef.current = false;
-        setDemoRole('super_admin');
-      } else if (isSuperAdminEmail(user.email) && !explicitLoginRoleRef.current) {
-        setDemoRole('super_admin');
-        setActiveBranchId('all');
-        setActiveSection('dasbor');
       }
     });
     return () => unsubAuth();
   }, []);
 
-  // Initialize clean empty operational workspace & attach live Firestore onSnapshot listeners
+  // Bootstrap Mode Demo when launched from lightweight BalitaCenterEntry LoginScreen
   useEffect(() => {
-    if (!authReady || !authUser) return;
+    if (!initialDemoRole || initialDemoBootstrappedRef.current) return;
+    let cancelled = false;
+    initialDemoBootstrappedRef.current = true;
+    void (async () => {
+      const seedBundle = await loadDemoSeedWorkspaceData();
+      if (cancelled) return;
+      setDemoData(seedBundle);
+      setDemoMode(true);
+      setSelectedLoginDemoRole(initialDemoRole);
+      setSelectedChildId(null);
+      setDemoRole(initialDemoRole);
+      const spec = ROLE_SPECS[initialDemoRole];
+      if (spec.isParentLocked) {
+        setActiveBranchId(seedBundle.childrenList[0]?.branchId || 'cabang-malang');
+        setActiveSection('balita-connect');
+      } else {
+        setActiveBranchId(
+          spec.multiBranch ? 'all' : seedBundle.branches[0]?.id || 'cabang-malang'
+        );
+        setActiveSection(spec.defaultSection);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDemoRole]);
+
+  // Resolve real operational role from /userRoles/{email} after Google Sign-In (NEVER from login picker)
+  useEffect(() => {
+    if (!authReady || !authUser || demoMode) return;
+
+    let cancelled = false;
+    let unsubRole: (() => void) | null = null;
+
+    const applyResolvedAccess = (resolved: OperationalAccessResolution) => {
+      if (cancelled) return;
+      setOperationalAccess(resolved);
+      setRoleCheckReady(true);
+      if (resolved.status === 'authorized' && resolved.role) {
+        setDemoRole(resolved.role);
+        setActiveBranchId(
+          canViewAllBranches(resolved.role)
+            ? 'all'
+            : resolved.branchId || 'all'
+        );
+        setActiveSection((prev) =>
+          canAccessSection(resolved.role!, prev)
+            ? prev
+            : ROLE_SPECS[resolved.role!].defaultSection
+        );
+      } else {
+        setWorkspaceReady(false);
+      }
+    };
+
+    const resolveInitial = async () => {
+      setRoleCheckReady(false);
+      try {
+        const assignment = authUser.email
+          ? await getUserRoleAssignmentInDb(authUser.email)
+          : null;
+        const resolved = resolveOperationalAccountAccess({
+          email: authUser.email,
+          uid: authUser.uid,
+          displayName: authUser.displayName,
+          roleAssignment: assignment,
+        });
+        applyResolvedAccess(resolved);
+
+        if (authUser.email && !cancelled) {
+          unsubRole = subscribeUserRoleAssignment(authUser.email, (nextAssignment) => {
+            const nextResolved = resolveOperationalAccountAccess({
+              email: authUser.email,
+              uid: authUser.uid,
+              displayName: authUser.displayName,
+              roleAssignment: nextAssignment,
+            });
+            applyResolvedAccess(nextResolved);
+          });
+        }
+      } catch {
+        const fallback = resolveOperationalAccountAccess({
+          email: authUser.email,
+          uid: authUser.uid,
+          displayName: authUser.displayName,
+          roleAssignment: null,
+        });
+        applyResolvedAccess(fallback);
+      }
+    };
+
+    void resolveInitial();
+
+    return () => {
+      cancelled = true;
+      if (unsubRole) unsubRole();
+    };
+  }, [authReady, authUser, demoMode, roleRecheckTick]);
+
+  // Initialize & attach live Firestore onSnapshot listeners ONLY for authorized operational accounts
+  useEffect(() => {
+    if (
+      !authReady ||
+      !authUser ||
+      demoMode ||
+      operationalAccess?.status !== 'authorized' ||
+      !activeWorkspaceId
+    ) {
+      return;
+    }
 
     let unsubWorkspace: (() => void) | null = null;
     let unsubModuleData: (() => void) | null = null;
@@ -399,11 +677,13 @@ function BalitaCenterWorkspace() {
 
     const init = async () => {
       try {
-        await ensureWorkspaceInitialized(authUser);
+        if (isSuperAdminEmail(authUser.email)) {
+          await ensureWorkspaceInitialized(authUser, activeWorkspaceId);
+        }
         if (cancelled) return;
 
         unsubWorkspace = subscribeWorkspace(
-          authUser.uid,
+          activeWorkspaceId,
           {
             onWorkspace: (ws) => {
               if (ws.ailsaProvider) {
@@ -428,11 +708,6 @@ function BalitaCenterWorkspace() {
                   ...prev,
                   organizationName: ws.organizationName,
                 }));
-              }
-              const persistedDemo = Boolean(ws.demoMode);
-              setDemoMode(persistedDemo);
-              if (persistedDemo) {
-                setDemoData((prev) => prev ?? createDemoSeedWorkspaceData());
               }
             },
             onChildren: (items) =>
@@ -472,7 +747,7 @@ function BalitaCenterWorkspace() {
         );
 
         unsubModuleData = subscribeModuleData(
-          authUser.uid,
+          activeWorkspaceId,
           (key: ModuleDataKey, items: unknown[]) => {
             setRealData((prev) => {
               if (key === 'materials') return { ...prev, materials: items as TeachingMaterial[] };
@@ -487,6 +762,24 @@ function BalitaCenterWorkspace() {
               if (key === 'points') return { ...prev, pointAwards: items as ClassPointAward[] };
               if (key === 'branches') return { ...prev, branches: items as Branch[] };
               if (key === 'staffUsers') return { ...prev, staffList: items as StaffMember[] };
+              if (key === 'branchFeatureToggles') {
+                return {
+                  ...prev,
+                  branchFeatureToggles: items as BranchExtraFeatureToggles[],
+                };
+              }
+              if (key === 'branchStampConfigs') {
+                return {
+                  ...prev,
+                  branchStampConfigs: items as BranchDocumentStampConfig[],
+                };
+              }
+              if (key === 'onboardingSetup') {
+                return {
+                  ...prev,
+                  onboardingSetup: normalizeOnboardingSetupState(items[0]),
+                };
+              }
               if (key === 'auditLogs') {
                 const legacy = items as AuditLogEntry[];
                 const byId = new Map<string, AuditLogEntry>();
@@ -502,7 +795,12 @@ function BalitaCenterWorkspace() {
               return prev;
             });
           },
-          (err) => setFatalError(err)
+          (err) => setFatalError(err),
+          () => {
+            if (!cancelled) {
+              setModuleDataInitialLoaded(true);
+            }
+          }
         );
 
         setWorkspaceReady(true);
@@ -520,15 +818,37 @@ function BalitaCenterWorkspace() {
       if (unsubWorkspace) unsubWorkspace();
       if (unsubModuleData) unsubModuleData();
     };
-  }, [authReady, authUser]);
+  }, [authReady, authUser, demoMode, operationalAccess?.status, activeWorkspaceId]);
+
+  // Derive automatic "Penyiapan Awal" opening when Operational Mode workspace is genuinely empty
+  const isEmptyOperationalWorkspace =
+    realData.branches.length === 0 &&
+    realData.childrenList.length === 0 &&
+    realData.leads.length === 0 &&
+    realData.invoices.length === 0 &&
+    realData.reports.length === 0;
+
+  const autoShowOnboardingWizard =
+    !demoMode &&
+    workspaceReady &&
+    moduleDataInitialLoaded &&
+    canManageOnboarding &&
+    !onboardingDismissedThisSession &&
+    isEmptyOperationalWorkspace &&
+    realData.onboardingSetup.status !== 'completed' &&
+    !realData.onboardingSetup.pausedForLater;
+
+  const effectiveOnboardingWizardOpen =
+    !demoMode && (onboardingWizardOpen || autoShowOnboardingWizard);
 
   useEffect(() => {
-    if (!authReady || !authUser) return;
+    const wsKey = activeWorkspaceId || (demoMode ? 'demo-sandbox' : '');
+    if (!wsKey) return;
     let active = true;
     const syncVault = async () => {
       try {
         const res = await fetch(
-          `/api/ailsa/llm-config?workspaceId=${encodeURIComponent(authUser.uid)}`
+          `/api/ailsa/llm-config?workspaceId=${encodeURIComponent(wsKey)}`
         );
         if (!res.ok || !active) return;
         const data = await res.json();
@@ -545,7 +865,7 @@ function BalitaCenterWorkspace() {
     return () => {
       active = false;
     };
-  }, [authReady, authUser]);
+  }, [activeWorkspaceId, demoMode]);
 
   const activeBranchObj = useMemo(
     () => branches.find((b) => b.id === activeBranchId) || null,
@@ -556,15 +876,100 @@ function BalitaCenterWorkspace() {
     activeBranchObj?.name ||
     (branches.length === 1 ? branches[0].name : organizationName || 'Balita Center');
 
+  const authUserEmailNormalized = normalizeAccountEmail(authUser?.email);
+
   // Strictly isolated data slice for Balita Connect (NEVER falls back to seed data when Mode Demo is OFF)
   const parentChild = useMemo<Child | null>(() => {
     if (childrenList.length === 0) return null;
-    return (
-      childrenList.find((c) => c.id === PARENT_DEMO_CHILD_ID) ||
-      childrenList[0] ||
-      null
-    );
-  }, [childrenList]);
+    if (!demoMode && authUserEmailNormalized) {
+      const matched = childrenList.find(
+        (c) => normalizeAccountEmail(c.guardian.email) === authUserEmailNormalized
+      );
+      if (matched) return matched;
+    }
+    if (demoMode) {
+      return (
+        childrenList.find((c) => c.id === PARENT_DEMO_CHILD_ID) ||
+        childrenList[0] ||
+        null
+      );
+    }
+    return null;
+  }, [childrenList, demoMode, authUserEmailNormalized]);
+
+  // Root-level child & child-linked scoping (enforces Guru assignedClasses + Orang Tua own child across ALL modules)
+  const roleScopedChildren = useMemo(
+    () =>
+      scopeChildrenForRole({
+        role: demoRole,
+        childrenList,
+        branchId: activeBranchId,
+        assignedClasses: effectiveAssignedClasses,
+        parentChildId: parentChild?.id || null,
+      }),
+    [demoRole, childrenList, activeBranchId, effectiveAssignedClasses, parentChild?.id]
+  );
+
+  const allowedChildIdSet = useMemo(
+    () => new Set(roleScopedChildren.map((c) => c.id)),
+    [roleScopedChildren]
+  );
+
+  const roleScopedReports = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? reports.filter((r) => allowedChildIdSet.has(r.childId))
+        : reports,
+    [demoRole, reports, allowedChildIdSet]
+  );
+
+  const roleScopedAnecdotalNotes = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? anecdotalNotes.filter((n) => allowedChildIdSet.has(n.childId))
+        : anecdotalNotes,
+    [demoRole, anecdotalNotes, allowedChildIdSet]
+  );
+
+  const roleScopedScreenings = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? screenings.filter((s) => allowedChildIdSet.has(s.childId))
+        : screenings,
+    [demoRole, screenings, allowedChildIdSet]
+  );
+
+  const roleScopedTalents = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? talentObservations.filter((t) => allowedChildIdSet.has(t.childId))
+        : talentObservations,
+    [demoRole, talentObservations, allowedChildIdSet]
+  );
+
+  const roleScopedReportCards = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? reportCards.filter((rc) => allowedChildIdSet.has(rc.childId))
+        : reportCards,
+    [demoRole, reportCards, allowedChildIdSet]
+  );
+
+  const roleScopedPoints = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? pointAwards.filter((p) => allowedChildIdSet.has(p.childId))
+        : pointAwards,
+    [demoRole, pointAwards, allowedChildIdSet]
+  );
+
+  const roleScopedMessages = useMemo(
+    () =>
+      demoRole === 'guru' || demoRole === 'orang_tua'
+        ? parentMessages.filter((m) => allowedChildIdSet.has(m.childId))
+        : parentMessages,
+    [demoRole, parentMessages, allowedChildIdSet]
+  );
 
   const parentPublishedReports = useMemo(
     () =>
@@ -617,6 +1022,35 @@ function BalitaCenterWorkspace() {
         : [],
     [announcements, parentChild]
   );
+  const parentApprovedReportCards = useMemo(
+    () =>
+      parentChild
+        ? reportCards.filter(
+            (card) => card.childId === parentChild.id && card.status === 'terbit'
+          )
+        : [],
+    [reportCards, parentChild]
+  );
+  const parentBranch = useMemo(
+    () =>
+      parentChild
+        ? branches.find((b) => b.id === parentChild.branchId) || null
+        : null,
+    [branches, parentChild]
+  );
+  const parentBranchToggles = useMemo(
+    () =>
+      resolveBranchFeatureToggles(parentChild?.branchId, branchFeatureToggles),
+    [parentChild, branchFeatureToggles]
+  );
+  const parentManualPaymentInstruction = useMemo(
+    () => resolveManualPaymentInstruction(parentBranch, parentBranchToggles),
+    [parentBranch, parentBranchToggles]
+  );
+  const parentStampConfig = useMemo(
+    () => resolveBranchStampConfig(parentBranch, branchStampConfigs),
+    [parentBranch, branchStampConfigs]
+  );
 
   if (fatalError) {
     throw fatalError;
@@ -625,14 +1059,14 @@ function BalitaCenterWorkspace() {
   const updateDemoSandbox = (
     updater: (prev: WorkspaceDataBundle) => WorkspaceDataBundle
   ) => {
-    setDemoData((prev) => updater(prev ?? createDemoSeedWorkspaceData()));
+    setDemoData((prev) => updater(prev ?? createEmptyWorkspaceData()));
   };
 
   const runDbAction = async (
     action: () => Promise<void>,
     successMsg?: string
   ) => {
-    if (!authUser) return;
+    if (!authUser || !activeWorkspaceId) return;
     try {
       await action();
       if (successMsg) showToast(successMsg);
@@ -653,9 +1087,9 @@ function BalitaCenterWorkspace() {
       return;
     }
     setRealData((prev) => ({ ...prev, [field]: nextItems }));
-    if (!authUser) return;
+    if (!authUser || !activeWorkspaceId) return;
     void runDbAction(
-      () => saveModuleDataInDb(authUser.uid, key, nextItems as unknown[]),
+      () => saveModuleDataInDb(activeWorkspaceId, key, nextItems as unknown[]),
       successMsg
     );
   };
@@ -675,8 +1109,8 @@ function BalitaCenterWorkspace() {
         200
       ),
     }));
-    if (persistStandalone && authUser) {
-      void saveAuditLogInDb(authUser.uid, fullEntry).catch(() => {
+    if (persistStandalone && authUser && activeWorkspaceId) {
+      void saveAuditLogInDb(activeWorkspaceId, fullEntry).catch(() => {
         // Fallback already reflected in local state
       });
     }
@@ -731,32 +1165,75 @@ function BalitaCenterWorkspace() {
     return buildAuditDiffEntryServer(payload);
   };
 
+  const handleEnterDemoMode = (role: DemoRole) => {
+    void (async () => {
+      const seedBundle = await loadDemoSeedWorkspaceData();
+      setDemoData(seedBundle);
+      setDemoMode(true);
+      setSelectedLoginDemoRole(role);
+      setSelectedChildId(null);
+      setDemoRole(role);
+      const spec = ROLE_SPECS[role];
+      if (spec.isParentLocked) {
+        setActiveBranchId(seedBundle.childrenList[0]?.branchId || 'cabang-malang');
+        setActiveSection('balita-connect');
+      } else {
+        setActiveBranchId(
+          spec.multiBranch ? 'all' : seedBundle.branches[0]?.id || 'cabang-malang'
+        );
+        setActiveSection(spec.defaultSection);
+      }
+      showToast(
+        `Masuk Mode Demo sebagai ${spec.label} (data contoh, bukan data operasional).`
+      );
+    })();
+  };
+
   const handleToggleDemoMode = (next: boolean) => {
     setSelectedChildId(null);
     if (next) {
-      setDemoData((prev) => prev ?? createDemoSeedWorkspaceData());
-      setDemoMode(true);
-      setActiveBranchId(
-        canViewAllBranches(demoRole) ? 'all' : INITIAL_BRANCHES[0]?.id || 'cabang-malang'
-      );
-      if (authUser) {
-        void updateWorkspaceSettingsInDb(authUser.uid, { demoMode: true });
-      }
-      showToast(
-        'Mode Demo dinyalakan: data contoh aktif dan terpisah dari data operasional.'
-      );
+      void (async () => {
+        const seedBundle = demoData ?? (await loadDemoSeedWorkspaceData());
+        setDemoData(seedBundle);
+        setDemoMode(true);
+        setActiveBranchId(
+          canViewAllBranches(demoRole)
+            ? 'all'
+            : seedBundle.branches[0]?.id || 'cabang-malang'
+        );
+        if (authUser && activeWorkspaceId) {
+          void updateWorkspaceSettingsInDb(activeWorkspaceId, { demoMode: true });
+        }
+        showToast(
+          'Mode Demo dinyalakan: data contoh aktif dan terpisah dari data operasional.'
+        );
+      })();
     } else {
       setDemoMode(false);
-      setActiveBranchId(
-        canViewAllBranches(demoRole) || realData.branches.length === 0
-          ? 'all'
-          : realData.branches[0].id
-      );
-      if (authUser) {
-        void updateWorkspaceSettingsInDb(authUser.uid, { demoMode: false });
+      if (!authUser) {
+        showToast('Keluar dari Mode Demo. Silakan masuk dengan akun Google sekolah.');
+        onExitDemoToLogin?.();
+        return;
+      }
+      if (operationalAccess?.status === 'authorized' && operationalAccess.role) {
+        const realRole = operationalAccess.role;
+        setDemoRole(realRole);
+        setActiveBranchId(
+          canViewAllBranches(realRole)
+            ? 'all'
+            : operationalAccess.branchId || realData.branches[0]?.id || 'all'
+        );
+        setActiveSection((prev) =>
+          canAccessSection(realRole, prev)
+            ? prev
+            : ROLE_SPECS[realRole].defaultSection
+        );
+      }
+      if (activeWorkspaceId) {
+        void updateWorkspaceSettingsInDb(activeWorkspaceId, { demoMode: false });
       }
       showToast(
-        'Mode Demo dimatikan: kembali ke ruang kerja operasional Cloud Firestore.'
+        'Mode Demo dimatikan: kembali ke ruang kerja operasional sesuai peran akun Anda.'
       );
     }
   };
@@ -827,6 +1304,21 @@ function BalitaCenterWorkspace() {
   };
 
   const handleChangeRole = (nextRole: DemoRole) => {
+    if (!demoMode) {
+      showToast(
+        'Akses ditolak: peran akun operasional dibaca dari dokumen pengguna dan tidak dapat diubah sendiri.',
+        'error'
+      );
+      recordAuditLog({
+        branchId: activeBranchId,
+        module: 'Pengguna',
+        action: 'Ditolak RBAC',
+        targetLabel: `Blokir Ganti Peran Mandiri -> ${ROLE_SPECS[nextRole].label}`,
+        detail: `Pengguna mencoba berpindah peran di Mode Operasional tanpa kewenangan.`,
+        isChildDataAccess: false,
+      });
+      return;
+    }
     applyRoleContext(nextRole, false);
   };
 
@@ -858,6 +1350,13 @@ function BalitaCenterWorkspace() {
       );
       return;
     }
+    if (!demoMode && !canViewAllBranches(demoRole)) {
+      showToast(
+        `Akses ditolak: akun ${currentPersona.label} terkunci pada cabang penempatan resmi.`,
+        'error'
+      );
+      return;
+    }
     if (nextBranchId === 'all' && !canViewAllBranches(demoRole)) {
       showToast(
         `Akses ditolak: peran ${currentPersona.label} hanya dapat mengakses satu cabang.`,
@@ -866,8 +1365,8 @@ function BalitaCenterWorkspace() {
       return;
     }
     setActiveBranchId(nextBranchId);
-    if (authUser && nextBranchId !== 'all') {
-      void updateWorkspaceSettingsInDb(authUser.uid, {
+    if (!demoMode && authUser && activeWorkspaceId && nextBranchId !== 'all') {
+      void updateWorkspaceSettingsInDb(activeWorkspaceId, {
         activeBranchId: nextBranchId,
       });
     }
@@ -876,7 +1375,8 @@ function BalitaCenterWorkspace() {
   const handleSaveLlmConfig = async (
     input: SaveLlmConfigInput
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!authUser) {
+    const wsKey = activeWorkspaceId || (demoMode ? 'demo-sandbox' : '');
+    if (!wsKey) {
       return { ok: false, error: 'Sesi pengguna belum aktif.' };
     }
     if (
@@ -897,7 +1397,7 @@ function BalitaCenterWorkspace() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          workspaceId: authUser.uid,
+          workspaceId: wsKey,
           provider: input.provider,
           baseUrl: input.baseUrl,
           model: input.model,
@@ -919,17 +1419,23 @@ function BalitaCenterWorkspace() {
         setServerGeminiEnvAvailable(data.serverGeminiEnvAvailable);
       }
 
-      await runDbAction(
-        () =>
-          updateWorkspaceSettingsInDb(authUser.uid, {
-            ailsaProvider: savedConfig.provider,
-            llmBaseUrl: savedConfig.baseUrl,
-            llmModel: savedConfig.model,
-            llmKeyMasked: savedConfig.apiKeyMasked,
-            llmHasCustomKey: savedConfig.hasCustomKey,
-          }),
-        `Kartu Kunci LLM diperbarui ke ${LLM_PROVIDER_PRESETS[savedConfig.provider].label} (${savedConfig.model}).`
-      );
+      if (!demoMode && activeWorkspaceId) {
+        await runDbAction(
+          () =>
+            updateWorkspaceSettingsInDb(activeWorkspaceId, {
+              ailsaProvider: savedConfig.provider,
+              llmBaseUrl: savedConfig.baseUrl,
+              llmModel: savedConfig.model,
+              llmKeyMasked: savedConfig.apiKeyMasked,
+              llmHasCustomKey: savedConfig.hasCustomKey,
+            }),
+          `Kartu Kunci LLM diperbarui ke ${LLM_PROVIDER_PRESETS[savedConfig.provider].label} (${savedConfig.model}).`
+        );
+      } else {
+        showToast(
+          `Kartu Kunci LLM diperbarui ke ${LLM_PROVIDER_PRESETS[savedConfig.provider].label} (${savedConfig.model}) (Mode Demo).`
+        );
+      }
 
       recordAuditLog({
         branchId: activeBranchId,
@@ -961,6 +1467,7 @@ function BalitaCenterWorkspace() {
       setSelectedChildId(null);
       return;
     }
+    const child = childrenList.find((c) => c.id === childId);
     if (demoRole === 'orang_tua') {
       if (!parentChild || childId !== parentChild.id) {
         showToast(
@@ -988,8 +1495,30 @@ function BalitaCenterWorkspace() {
     ) {
       return;
     }
+    if (
+      child &&
+      !isChildAllowedForRole(child, {
+        role: demoRole,
+        branchId: activeBranchId,
+        assignedClasses: effectiveAssignedClasses,
+        parentChildId: parentChild?.id || null,
+      })
+    ) {
+      showToast(
+        `Akses ditolak: ${child.fullName} berada di kelas ${child.program} di luar kelas ampu Anda (${effectiveAssignedClasses.join(', ') || 'belum ditetapkan'}).`,
+        'error'
+      );
+      recordAuditLog({
+        branchId: child.branchId,
+        module: 'Anak',
+        action: 'Ditolak RBAC',
+        targetLabel: `Blokir Kelas Anak · ${child.fullName}`,
+        detail: `Guru mencoba mengakses data anak kelas ${child.program} di luar kelas ampu (${effectiveAssignedClasses.join(', ') || '-'}).`,
+        isChildDataAccess: true,
+      });
+      return;
+    }
     setSelectedChildId(childId);
-    const child = childrenList.find((c) => c.id === childId);
     if (child) {
       recordAuditLog({
         branchId: child.branchId,
@@ -1003,7 +1532,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleAddChild = (newChild: Child) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.CHILDREN_MANAGE,
@@ -1049,7 +1578,7 @@ function BalitaCenterWorkspace() {
         );
       } else {
         await runDbAction(
-          () => saveChildInDb(authUser.uid, newChild, auditEntry),
+          () => saveChildInDb(activeWorkspaceId, newChild, auditEntry),
           `Data anak ${newChild.fullName} tersimpan ke Cloud Firestore beserta Jejak Audit.`
         );
       }
@@ -1060,7 +1589,7 @@ function BalitaCenterWorkspace() {
     childId: string,
     nextStatus: 'Hadir' | 'Izin' | 'Sakit'
   ) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     const child = childrenList.find((c) => c.id === childId);
     if (
       !requirePermission(
@@ -1079,6 +1608,20 @@ function BalitaCenterWorkspace() {
       return;
     }
     if (!child || child.attendanceToday === nextStatus) return;
+    if (
+      !isChildAllowedForRole(child, {
+        role: demoRole,
+        branchId: activeBranchId,
+        assignedClasses: effectiveAssignedClasses,
+        parentChildId: parentChild?.id || null,
+      })
+    ) {
+      showToast(
+        `Akses ditolak: Anda hanya dapat mengubah absensi kelas ampu (${effectiveAssignedClasses.join(', ') || '-'}).`,
+        'error'
+      );
+      return;
+    }
 
     void (async () => {
       const auditEntry = await buildServerAuditEntry({
@@ -1111,7 +1654,7 @@ function BalitaCenterWorkspace() {
         showToast(`Status kehadiran anak diperbarui menjadi ${nextStatus} (Mode Demo).`);
       } else {
         await runDbAction(
-          () => updateChildAttendanceInDb(authUser.uid, childId, nextStatus, auditEntry),
+          () => updateChildAttendanceInDb(activeWorkspaceId, childId, nextStatus, auditEntry),
           `Status kehadiran ${child.nickname} diperbarui menjadi ${nextStatus} dan dicatat di Jejak Audit.`
         );
       }
@@ -1157,7 +1700,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleMoveLead = (leadId: string, nextStage: LeadStage) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.ADMISSION_MANAGE,
@@ -1177,14 +1720,14 @@ function BalitaCenterWorkspace() {
       showToast('Tahap lead admission diperbarui (Mode Demo).');
     } else {
       void runDbAction(
-        () => updateLeadStageInDb(authUser.uid, leadId, nextStage),
+        () => updateLeadStageInDb(activeWorkspaceId, leadId, nextStage),
         'Tahap lead admission tersimpan di Cloud Firestore.'
       );
     }
   };
 
   const handleAddLead = (lead: AdmissionLead) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.ADMISSION_MANAGE,
@@ -1203,14 +1746,14 @@ function BalitaCenterWorkspace() {
       showToast(`Lead baru untuk ${lead.childName} masuk ke kolom Lead Baru (Mode Demo).`);
     } else {
       void runDbAction(
-        () => saveLeadInDb(authUser.uid, lead),
+        () => saveLeadInDb(activeWorkspaceId, lead),
         `Lead baru untuk ${lead.childName} masuk ke kolom Lead Baru.`
       );
     }
   };
 
   const handleConvertLeadToChild = (lead: AdmissionLead) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.ADMISSION_MANAGE,
@@ -1299,7 +1842,7 @@ function BalitaCenterWorkspace() {
         );
       } else {
         await runDbAction(
-          () => convertLeadToChildInDb(authUser.uid, lead.id, converted, auditEntry),
+          () => convertLeadToChildInDb(activeWorkspaceId, lead.id, converted, auditEntry),
           `${lead.childName} resmi dikonversi menjadi Data Anak aktif di kelas ${lead.targetProgram}.`
         );
       }
@@ -1310,7 +1853,7 @@ function BalitaCenterWorkspace() {
     updated: DailyReport,
     message: string
   ): Promise<SaveReportResult> => {
-    if (!authUser) {
+    if (!demoMode && (!authUser || !activeWorkspaceId)) {
       return { ok: false, error: 'Sesi pengguna belum aktif.' };
     }
     const isApprovalAction =
@@ -1334,6 +1877,19 @@ function BalitaCenterWorkspace() {
     }
 
     const child = childrenList.find((c) => c.id === updated.childId);
+    if (
+      child &&
+      !isChildAllowedForRole(child, {
+        role: demoRole,
+        branchId: activeBranchId,
+        assignedClasses: effectiveAssignedClasses,
+        parentChildId: parentChild?.id || null,
+      })
+    ) {
+      const msg = `Akses ditolak: ${child.fullName} berada di kelas ${child.program}, di luar kelas ampu Anda (${effectiveAssignedClasses.join(', ') || '-'}).`;
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
     const previousReport = reports.find((r) => r.id === updated.id) || null;
 
     // Enforce Daily Report publish gate on server before saving or publishing
@@ -1385,7 +1941,7 @@ function BalitaCenterWorkspace() {
           showToast(`${message} (Mode Demo)`);
         } else {
           await runDbAction(
-            () => saveReportInDb(authUser.uid, validatedReport, auditEntry),
+            () => saveReportInDb(activeWorkspaceId, validatedReport, auditEntry),
             message
           );
         }
@@ -1439,7 +1995,7 @@ function BalitaCenterWorkspace() {
       showToast(`${message} (Mode Demo)`);
     } else {
       await runDbAction(
-        () => saveReportInDb(authUser.uid, updated, auditEntry),
+        () => saveReportInDb(activeWorkspaceId, updated, auditEntry),
         message
       );
     }
@@ -1449,7 +2005,7 @@ function BalitaCenterWorkspace() {
   const handleConfirmPayment = async (
     invoiceId: string
   ): Promise<{ ok: boolean; settledInvoice?: Invoice; error?: string }> => {
-    if (!authUser) {
+    if (!demoMode && (!authUser || !activeWorkspaceId)) {
       return { ok: false, error: 'Sesi pengguna belum aktif.' };
     }
     const target = invoices.find((i) => i.id === invoiceId);
@@ -1511,7 +2067,7 @@ function BalitaCenterWorkspace() {
         await runDbAction(
           () =>
             settleInvoiceAndCashBookInDb(
-              authUser.uid,
+              activeWorkspaceId,
               invoiceId,
               {
                 paidAt: settledInvoice.paidAt!,
@@ -1536,9 +2092,32 @@ function BalitaCenterWorkspace() {
   const handleCompleteOnlinePayment = async (
     settlement: VerifiedOnlineSettlement
   ) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     const target = invoices.find((i) => i.id === settlement.invoiceId);
     if (!target || target.status === 'lunas') return;
+
+    const branchToggle = resolveBranchFeatureToggles(
+      target.branchId,
+      branchFeatureToggles
+    );
+    if (!branchToggle.onlinePaymentEnabled) {
+      showToast(
+        'Pembayaran Online sedang MATI untuk cabang ini. Gunakan instruksi pembayaran manual dan konfirmasi staf.',
+        'error'
+      );
+      recordAuditLog({
+        branchId: target.branchId,
+        module: demoRole === 'orang_tua' ? 'Balita Connect' : 'Keuangan',
+        action: 'Ditolak RBAC',
+        entityType: 'tagihan',
+        entityId: target.id,
+        targetLabel: `Blokir Pembayaran Online - ${target.invoiceNumber}`,
+        detail:
+          'Saklar Pembayaran Online cabang dalam keadaan MATI; pelunasan online ditolak handler.',
+        isChildDataAccess: false,
+      });
+      return;
+    }
 
     if (demoRole === 'orang_tua') {
       if (
@@ -1640,7 +2219,7 @@ function BalitaCenterWorkspace() {
     await runDbAction(
       () =>
         settleInvoiceAndCashBookInDb(
-          authUser.uid,
+          activeWorkspaceId,
           settlement.invoiceId,
           {
             paidAt: settlement.paidAt,
@@ -1659,7 +2238,7 @@ function BalitaCenterWorkspace() {
     period: string,
     amount: number
   ) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.FINANCE_MANAGE,
@@ -1723,7 +2302,7 @@ function BalitaCenterWorkspace() {
         );
       } else {
         await runDbAction(
-          () => createBulkInvoicesInDb(authUser.uid, newInvoices, auditEntry),
+          () => createBulkInvoicesInDb(activeWorkspaceId, newInvoices, auditEntry),
           `${newInvoices.length} tagihan SPP massal untuk kelas ${program} (${period}) berhasil diterbitkan ke Cloud Firestore.`
         );
       }
@@ -1733,7 +2312,7 @@ function BalitaCenterWorkspace() {
   const handleAddCashBookEntry = async (
     draft: CashBookDraftInput
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!authUser) {
+    if (!demoMode && (!authUser || !activeWorkspaceId)) {
       return { ok: false, error: 'Sesi pengguna belum aktif.' };
     }
     if (
@@ -1782,7 +2361,7 @@ function BalitaCenterWorkspace() {
         );
       } else {
         await runDbAction(
-          () => saveCashBookEntryInDb(authUser.uid, validatedEntry, auditEntry),
+          () => saveCashBookEntryInDb(activeWorkspaceId, validatedEntry, auditEntry),
           `Transaksi Buku Kas (sumber: ${validatedEntry.sourceType}) lolos validasi server dan tersimpan di Cloud Firestore.`
         );
       }
@@ -1798,7 +2377,7 @@ function BalitaCenterWorkspace() {
     leaveId: string,
     status: 'Disetujui' | 'Ditolak'
   ) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.HR_MANAGE,
@@ -1818,7 +2397,7 @@ function BalitaCenterWorkspace() {
       showToast(`Pengajuan cuti staf telah diubah menjadi ${status} (Mode Demo).`);
     } else {
       void runDbAction(
-        () => updateLeaveStatusInDb(authUser.uid, leaveId, status),
+        () => updateLeaveStatusInDb(activeWorkspaceId, leaveId, status),
         `Pengajuan cuti staf telah diubah menjadi ${status}.`
       );
     }
@@ -1847,7 +2426,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleAddAnecdotal = (note: AnecdotalNote) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.ASSESSMENT_MANAGE,
@@ -1859,6 +2438,21 @@ function BalitaCenterWorkspace() {
       return;
     }
     const child = childrenList.find((c) => c.id === note.childId);
+    if (
+      child &&
+      !isChildAllowedForRole(child, {
+        role: demoRole,
+        branchId: activeBranchId,
+        assignedClasses: effectiveAssignedClasses,
+        parentChildId: parentChild?.id || null,
+      })
+    ) {
+      showToast(
+        `Akses ditolak: Anda hanya dapat mencatat anekdotal untuk kelas ampu (${effectiveAssignedClasses.join(', ') || '-'}).`,
+        'error'
+      );
+      return;
+    }
     if (demoMode) {
       updateDemoSandbox((prev) => ({
         ...prev,
@@ -1867,7 +2461,7 @@ function BalitaCenterWorkspace() {
       showToast('Catatan anekdotal observasi disimpan (Mode Demo).');
     } else {
       void runDbAction(
-        () => saveAnecdotalNoteInDb(authUser.uid, note),
+        () => saveAnecdotalNoteInDb(activeWorkspaceId, note),
         'Catatan anekdotal observasi berhasil disimpan ke Cloud Firestore.'
       );
     }
@@ -1882,7 +2476,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleSendParentMessage = (text: string) => {
-    if (!authUser || !parentChild) return;
+    if ((!demoMode && (!authUser || !activeWorkspaceId)) || !parentChild) return;
     if (
       !requirePermission(
         PERMISSIONS.PARENT_PORTAL_OWN_CHILD,
@@ -1913,14 +2507,14 @@ function BalitaCenterWorkspace() {
       showToast('Pesan terkirim ke guru kelas (Mode Demo).');
     } else {
       void runDbAction(
-        () => saveParentMessageInDb(authUser.uid, nextMsg),
+        () => saveParentMessageInDb(activeWorkspaceId, nextMsg),
         `Pesan terkirim ke guru kelas ${parentChild.program}.`
       );
     }
   };
 
   const handleSendSchoolMessage = (childId: string, text: string) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.COMMS_MANAGE,
@@ -1951,7 +2545,7 @@ function BalitaCenterWorkspace() {
       showToast(`Balasan terkirim ke wali ${child?.fullName || 'anak'} (Mode Demo).`);
     } else {
       void runDbAction(
-        () => saveParentMessageInDb(authUser.uid, nextMsg),
+        () => saveParentMessageInDb(activeWorkspaceId, nextMsg),
         `Balasan terkirim ke wali ${child?.fullName || 'anak'} dan tampil di Balita Connect.`
       );
     }
@@ -1961,7 +2555,7 @@ function BalitaCenterWorkspace() {
     eventId: string,
     rsvpStatus: 'hadir' | 'tidak_hadir'
   ) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     const ev = events.find((e) => e.id === eventId);
     if (demoRole === 'orang_tua') {
       if (
@@ -2005,7 +2599,7 @@ function BalitaCenterWorkspace() {
       );
     } else {
       void runDbAction(
-        () => updateEventRsvpInDb(authUser.uid, eventId, rsvpStatus),
+        () => updateEventRsvpInDb(activeWorkspaceId, eventId, rsvpStatus),
         rsvpStatus === 'hadir'
           ? 'Konfirmasi kehadiran (RSVP Hadir) tercatat.'
           : 'Status RSVP diperbarui menjadi Berhalangan.'
@@ -2014,7 +2608,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleSaveEvent = (ev: SchoolEvent) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.COMMS_MANAGE,
@@ -2033,7 +2627,7 @@ function BalitaCenterWorkspace() {
       showToast(`Event "${ev.title}" diterbitkan (Mode Demo).`);
     } else {
       void runDbAction(
-        () => saveEventInDb(authUser.uid, ev),
+        () => saveEventInDb(activeWorkspaceId, ev),
         `Event "${ev.title}" berhasil diterbitkan ke Kalender & Balita Connect.`
       );
     }
@@ -2048,7 +2642,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleDeleteEvent = (eventId: string) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     const ev = events.find((e) => e.id === eventId);
     if (
       !requirePermission(
@@ -2068,14 +2662,14 @@ function BalitaCenterWorkspace() {
       showToast(`Event "${ev?.title || ''}" dihapus (Mode Demo).`);
     } else {
       void runDbAction(
-        () => deleteEventInDb(authUser.uid, eventId),
+        () => deleteEventInDb(activeWorkspaceId, eventId),
         `Event "${ev?.title || ''}" berhasil dihapus.`
       );
     }
   };
 
   const handleAddKnowledge = (entry: KnowledgeEntry) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     const pendingEntry: KnowledgeEntry = {
       ...entry,
       status: 'menunggu_persetujuan',
@@ -2092,7 +2686,7 @@ function BalitaCenterWorkspace() {
       );
     } else {
       void runDbAction(
-        () => saveKnowledgeEntryInDb(authUser.uid, pendingEntry),
+        () => saveKnowledgeEntryInDb(activeWorkspaceId, pendingEntry),
         `Dokumen "${pendingEntry.title}" disimpan berstatus Menunggu Persetujuan Admin.`
       );
     }
@@ -2108,7 +2702,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleApproveKnowledge = (entryId: string) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.RULES_AILSA_MANAGE,
@@ -2133,7 +2727,7 @@ function BalitaCenterWorkspace() {
       void runDbAction(
         () =>
           approveKnowledgeInDb(
-            authUser.uid,
+            activeWorkspaceId,
             entryId,
             currentPersona.userName
           ),
@@ -2152,7 +2746,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleDeactivateKnowledge = (entryId: string) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.RULES_AILSA_MANAGE,
@@ -2175,7 +2769,7 @@ function BalitaCenterWorkspace() {
       showToast('Entri dinonaktifkan dan tidak lagi dibaca Ailsa (Mode Demo).');
     } else {
       void runDbAction(
-        () => setKnowledgePendingInDb(authUser.uid, entryId),
+        () => setKnowledgePendingInDb(activeWorkspaceId, entryId),
         'Entri dinonaktifkan kembali ke Menunggu Persetujuan.'
       );
     }
@@ -2370,7 +2964,7 @@ function BalitaCenterWorkspace() {
   };
 
   const handleSyncRuleToAilsa = (rule: SchoolRuleDoc) => {
-    if (!authUser) return;
+    if (!demoMode && (!authUser || !activeWorkspaceId)) return;
     if (
       !requirePermission(
         PERMISSIONS.RULES_AILSA_MANAGE,
@@ -2418,8 +3012,8 @@ function BalitaCenterWorkspace() {
     } else {
       setRealData((prev) => ({ ...prev, schoolRules: nextRules }));
       void runDbAction(async () => {
-        await saveKnowledgeEntryInDb(authUser.uid, kbEntry);
-        await saveModuleDataInDb(authUser.uid, 'rules', nextRules);
+        await saveKnowledgeEntryInDb(activeWorkspaceId, kbEntry);
+        await saveModuleDataInDb(activeWorkspaceId, 'rules', nextRules);
       }, `Peraturan ${rule.code} masuk ke Bank Pengetahuan (Menunggu Persetujuan Admin di menu Ailsa).`);
     }
 
@@ -2541,10 +3135,10 @@ function BalitaCenterWorkspace() {
       return;
     }
     setRealData((prev) => ({ ...prev, organizationName: nextName }));
-    if (authUser) {
+    if (authUser && activeWorkspaceId) {
       void runDbAction(
         () =>
-          updateWorkspaceSettingsInDb(authUser.uid, {
+          updateWorkspaceSettingsInDb(activeWorkspaceId, {
             organizationName: nextName,
           }),
         `Nama organisasi induk diperbarui menjadi "${nextName}".`
@@ -2556,21 +3150,34 @@ function BalitaCenterWorkspace() {
     if (
       !requirePermission(
         PERMISSIONS.USERS_MANAGE,
-        isNew ? `menambah akun staf (${member.name})` : `memperbarui akun staf (${member.name})`,
+        isNew
+          ? `mengundang akun staf (${member.name})`
+          : `memperbarui peran/status akun staf (${member.name})`,
         'Pengguna',
         member.branchId
       )
     ) {
       return;
     }
+    const normalizedEmail = normalizeAccountEmail(member.email);
+    if (!normalizedEmail) {
+      showToast('Alamat email Google pengguna wajib diisi.', 'error');
+      return;
+    }
+    const normalizedMember: StaffMember = {
+      ...member,
+      email: normalizedEmail,
+    };
+
     const existingTarget = !isNew
-      ? staffList.find((s) => s.id === member.id)
+      ? staffList.find((s) => s.id === normalizedMember.id)
       : undefined;
     const isProtectedSuperAdmin =
-      isSuperAdminEmail(member.email) || isSuperAdminEmail(existingTarget?.email);
+      isSuperAdminEmail(normalizedMember.email) ||
+      isSuperAdminEmail(existingTarget?.email);
     if (
       isProtectedSuperAdmin &&
-      (member.rbacKey !== 'super_admin' || member.active === false)
+      (normalizedMember.rbacKey !== 'super_admin' || normalizedMember.active === false)
     ) {
       showToast(
         'Akun Super Admin utama (tanadityaz@gmail.com) terproteksi dan tidak dapat diturunkan perannya atau dinonaktifkan.',
@@ -2578,30 +3185,765 @@ function BalitaCenterWorkspace() {
       );
       return;
     }
+
     const next = isNew
-      ? [...staffList, member]
-      : staffList.map((s) => (s.id === member.id ? member : s));
-    persistModuleBucket(
-      'staffUsers',
-      'staffList',
-      next,
-      isNew
-        ? `Akun staf ${member.name} (${member.roleLabel}) berhasil dibuat.`
-        : `Akun staf ${member.name} berhasil diperbarui.`
+      ? [...staffList, normalizedMember]
+      : staffList.map((s) => (s.id === normalizedMember.id ? normalizedMember : s));
+
+    const branchLabel = (bId: string) =>
+      bId === 'all'
+        ? 'Semua Cabang'
+        : branches.find((b) => b.id === bId)?.shortName || bId;
+
+    const beforeSnapshot = existingTarget
+      ? {
+          Nama: existingTarget.name,
+          Email: existingTarget.email,
+          Peran: existingTarget.roleLabel,
+          Cabang: branchLabel(existingTarget.branchId),
+          'Kelas Ampu':
+            existingTarget.assignedClasses.length > 0
+              ? existingTarget.assignedClasses.join(', ')
+              : 'Lintas kelas',
+          Status: existingTarget.active === false ? 'Nonaktif' : 'Aktif',
+        }
+      : null;
+
+    const afterSnapshot = {
+      Nama: normalizedMember.name,
+      Email: normalizedMember.email,
+      Peran: normalizedMember.roleLabel,
+      Cabang: branchLabel(normalizedMember.branchId),
+      'Kelas Ampu':
+        normalizedMember.assignedClasses.length > 0
+          ? normalizedMember.assignedClasses.join(', ')
+          : 'Lintas kelas',
+      Status: normalizedMember.active === false ? 'Nonaktif' : 'Aktif',
+    };
+
+    const roleChanged =
+      Boolean(existingTarget) && existingTarget?.rbacKey !== normalizedMember.rbacKey;
+    const statusChanged =
+      Boolean(existingTarget) &&
+      (existingTarget?.active !== false) !== (normalizedMember.active !== false);
+
+    const detailSummary = isNew
+      ? `Mengundang ${normalizedMember.email} sebagai ${normalizedMember.roleLabel} (${branchLabel(normalizedMember.branchId)}).`
+      : roleChanged
+      ? `Mengubah peran ${normalizedMember.email} dari ${existingTarget?.roleLabel} menjadi ${normalizedMember.roleLabel}.`
+      : statusChanged
+      ? `Mengubah status akun ${normalizedMember.email} menjadi ${normalizedMember.active === false ? 'Nonaktif' : 'Aktif'}.`
+      : `Memperbarui penugasan akun ${normalizedMember.email} (${normalizedMember.roleLabel}).`;
+
+    void (async () => {
+      const auditEntry = await buildServerAuditEntry({
+        branchId: normalizedMember.branchId,
+        module: 'Pengguna',
+        action: isNew ? 'Buat' : 'Ubah',
+        entityType: 'sistem',
+        entityId: normalizedMember.id,
+        targetLabel: `Peran Akun - ${normalizedMember.name} (${normalizedMember.email})`,
+        detail: detailSummary,
+        before: beforeSnapshot,
+        after: afterSnapshot,
+        isChildDataAccess: false,
+      });
+
+      if (demoMode) {
+        updateDemoSandbox((prev) => ({
+          ...prev,
+          staffList: next,
+          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 200),
+        }));
+        showToast(
+          isNew
+            ? `Undangan ${normalizedMember.email} (${normalizedMember.roleLabel}) dicatat beserta Jejak Audit (Mode Demo).`
+            : `Perubahan akun ${normalizedMember.name} disimpan & tercatat di Jejak Audit (Mode Demo).`
+        );
+        return;
+      }
+
+      setRealData((prev) => ({
+        ...prev,
+        staffList: next,
+        auditLogs: [auditEntry, ...prev.auditLogs.filter((l) => l.id !== auditEntry.id)].slice(
+          0,
+          200
+        ),
+      }));
+
+      if (!authUser || !activeWorkspaceId) return;
+
+      await runDbAction(
+        async () => {
+          await saveModuleDataInDb(activeWorkspaceId, 'staffUsers', next);
+          await upsertUserRoleAssignmentInDb({
+            email: normalizedMember.email,
+            workspaceId: activeWorkspaceId,
+            staffId: normalizedMember.id,
+            name: normalizedMember.name,
+            role: normalizedMember.rbacKey as DemoRole,
+            branchId: normalizedMember.branchId,
+            assignedClasses: normalizedMember.assignedClasses,
+            active: normalizedMember.active !== false,
+            invitedBy: authUser.email || currentPersona.userName,
+            updatedAt: new Date().toISOString(),
+          });
+          await saveAuditLogInDb(activeWorkspaceId, auditEntry);
+        },
+        isNew
+          ? `Undangan ${normalizedMember.email} (${normalizedMember.roleLabel}) aktif di Cloud Firestore & tercatat di Jejak Audit.`
+          : `Perubahan peran/status ${normalizedMember.name} tersimpan ke Cloud Firestore & tercatat di Jejak Audit.`
+      );
+    })();
+  };
+
+  // ---------------------------------------------------------------------------
+  // Penyiapan Awal (Operational Mode 6-Step Sequential Onboarding Handlers)
+  // ---------------------------------------------------------------------------
+  const persistOnboardingSetup = async (nextSetup: OnboardingSetupState) => {
+    const stamped: OnboardingSetupState = {
+      ...nextSetup,
+      updatedAt: new Date().toISOString(),
+    };
+    setRealData((prev) => ({ ...prev, onboardingSetup: stamped }));
+    if (authUser && activeWorkspaceId) {
+      await saveModuleDataInDb(activeWorkspaceId, 'onboardingSetup', [stamped]);
+    }
+    return stamped;
+  };
+
+  const handleOpenOnboardingWizard = (step?: OnboardingStepNumber) => {
+    if (demoMode) return;
+    if (!canManageOnboarding) {
+      showToast(
+        'Penyiapan Awal hanya dapat dijalankan oleh Super Admin, Owner, Branch Manager, atau Kepala Sekolah.',
+        'error'
+      );
+      return;
+    }
+    const target = step || getHighestUnlockedStep(realData.onboardingSetup.completedSteps);
+    setOnboardingRequestedStep(target);
+    setOnboardingDismissedThisSession(false);
+    setOnboardingWizardOpen(true);
+  };
+
+  const handlePauseOnboarding = async (draft: OnboardingSetupState) => {
+    try {
+      const nextStatus: OnboardingSetupState['status'] =
+        draft.status === 'completed'
+          ? 'completed'
+          : draft.completedSteps.length > 0
+          ? 'in_progress'
+          : 'not_started';
+      await persistOnboardingSetup({
+        ...draft,
+        status: nextStatus,
+        pausedForLater: true,
+      });
+      setOnboardingDismissedThisSession(true);
+      setOnboardingWizardOpen(false);
+      showToast(
+        'Progres Penyiapan Awal tersimpan. Anda dapat melanjutkannya kapan saja dari kartu progres di Dasbor.'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan progres sementara Penyiapan Awal.',
+        'error'
+      );
+    }
+  };
+
+  const handleSaveOnboardingStep1 = async (
+    data: OnboardingOrgBranchData
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const check = validateOnboardingStep1(data);
+    if (!check.valid) {
+      return { ok: false, error: check.summaryError };
+    }
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi pengguna operasional belum aktif.' };
+    }
+
+    const branchId =
+      data.branchId.trim() ||
+      realData.branches[0]?.id ||
+      slugifyBranchId(data.branchName);
+    const shortName = data.shortName.trim() || data.branchName.trim();
+    const cleanedOrgBranch: OnboardingOrgBranchData = {
+      branchId,
+      organizationName: data.organizationName.trim(),
+      branchName: data.branchName.trim(),
+      shortName,
+      city: data.city.trim(),
+      address: data.address.trim(),
+      phone: data.phone.trim(),
+      contactEmail: data.contactEmail.trim().toLowerCase(),
+    };
+
+    const existingBranch = realData.branches.find((b) => b.id === branchId);
+    const nextBranch: Branch = {
+      id: branchId,
+      name: cleanedOrgBranch.branchName,
+      shortName: cleanedOrgBranch.shortName,
+      city: cleanedOrgBranch.city,
+      address: cleanedOrgBranch.address,
+      phone: cleanedOrgBranch.phone,
+      principalName:
+        existingBranch?.principalName ||
+        realData.onboardingSetup.initialUsers.kepalaSekolah.name.trim() ||
+        'Menunggu penetapan Kepala Sekolah',
+      activeYear:
+        existingBranch?.activeYear ||
+        realData.onboardingSetup.academicPeriod.academicYear.trim() ||
+        'Belum ditetapkan',
+    };
+
+    const nextBranches = existingBranch
+      ? realData.branches.map((b) => (b.id === branchId ? nextBranch : b))
+      : [nextBranch, ...realData.branches];
+
+    const completedSteps = Array.from(
+      new Set<OnboardingStepNumber>([
+        ...realData.onboardingSetup.completedSteps,
+        1,
+      ])
+    ).sort((a, b) => a - b);
+
+    const nextSetup: OnboardingSetupState = {
+      ...realData.onboardingSetup,
+      status:
+        realData.onboardingSetup.status === 'completed'
+          ? 'completed'
+          : 'in_progress',
+      currentStep: 2,
+      completedSteps,
+      pausedForLater: false,
+      orgBranch: cleanedOrgBranch,
+    };
+
+    try {
+      setRealData((prev) => ({
+        ...prev,
+        organizationName: cleanedOrgBranch.organizationName,
+        branches: nextBranches,
+        onboardingSetup: nextSetup,
+      }));
+      await updateWorkspaceSettingsInDb(activeWorkspaceId, {
+        organizationName: cleanedOrgBranch.organizationName,
+        activeBranchId: canViewAllBranches(demoRole) ? 'all' : branchId,
+      });
+      await saveModuleDataInDb(activeWorkspaceId, 'branches', nextBranches);
+      await persistOnboardingSetup(nextSetup);
+      setOnboardingWizardOpen(true);
+      if (!canViewAllBranches(demoRole)) {
+        setActiveBranchId(branchId);
+      }
+
+      recordAuditLog({
+        branchId,
+        module: 'Penyiapan Awal',
+        action: existingBranch ? 'Ubah' : 'Buat',
+        entityType: 'sistem',
+        entityId: branchId,
+        targetLabel: `Langkah 1 - ${cleanedOrgBranch.organizationName} (${cleanedOrgBranch.branchName})`,
+        detail: `Menyimpan organisasi induk dan cabang pertama di ${cleanedOrgBranch.city}.`,
+        isChildDataAccess: false,
+      });
+      showToast('Langkah 1 tersimpan: organisasi dan cabang pertama aktif.');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan Langkah 1 ke Cloud Firestore.',
+      };
+    }
+  };
+
+  const handleSaveOnboardingStep2 = async (
+    nextPrograms: OnboardingProgramConfig[]
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!canAccessOnboardingStep(2, realData.onboardingSetup.completedSteps)) {
+      return {
+        ok: false,
+        error: 'Selesaikan dan simpan Langkah 1 terlebih dahulu.',
+      };
+    }
+    const check = validateOnboardingStep2(nextPrograms);
+    if (!check.valid) {
+      return { ok: false, error: check.summaryError };
+    }
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi pengguna operasional belum aktif.' };
+    }
+
+    const sanitizedPrograms: OnboardingProgramConfig[] = nextPrograms.map((p) => ({
+      program: p.program,
+      enabled: p.enabled,
+      classrooms: p.enabled
+        ? p.classrooms.map((c) => ({
+            id: c.id,
+            name: c.name.trim(),
+            capacity: Math.max(1, Math.min(60, Math.round(c.capacity))),
+          }))
+        : [],
+    }));
+
+    const completedSteps = Array.from(
+      new Set<OnboardingStepNumber>([
+        ...realData.onboardingSetup.completedSteps,
+        2,
+      ])
+    ).sort((a, b) => a - b);
+
+    const nextSetup: OnboardingSetupState = {
+      ...realData.onboardingSetup,
+      status:
+        realData.onboardingSetup.status === 'completed'
+          ? 'completed'
+          : 'in_progress',
+      currentStep: 3,
+      completedSteps,
+      pausedForLater: false,
+      programs: sanitizedPrograms,
+    };
+
+    try {
+      await persistOnboardingSetup(nextSetup);
+      const activeNames = sanitizedPrograms
+        .filter((p) => p.enabled)
+        .map((p) => `${p.program} (${p.classrooms.length} kelas)`)
+        .join(', ');
+      recordAuditLog({
+        branchId: realData.onboardingSetup.orgBranch.branchId || activeBranchId,
+        module: 'Penyiapan Awal',
+        action: 'Ubah',
+        entityType: 'sistem',
+        targetLabel: 'Langkah 2 - Program & Kelas',
+        detail: `Mengaktifkan program dan kelas: ${activeNames}.`,
+        isChildDataAccess: false,
+      });
+      showToast('Langkah 2 tersimpan: program dan daftar kelas siap digunakan.');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan Langkah 2 ke Cloud Firestore.',
+      };
+    }
+  };
+
+  const handleSaveOnboardingStep3 = async (
+    period: OnboardingAcademicPeriodData
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!canAccessOnboardingStep(3, realData.onboardingSetup.completedSteps)) {
+      return {
+        ok: false,
+        error: 'Selesaikan dan simpan Langkah 2 terlebih dahulu.',
+      };
+    }
+    const check = validateOnboardingStep3(period);
+    if (!check.valid) {
+      return { ok: false, error: check.summaryError };
+    }
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi pengguna operasional belum aktif.' };
+    }
+
+    const cleanedPeriod: OnboardingAcademicPeriodData = {
+      academicYear: period.academicYear.trim(),
+      semesterLabel: period.semesterLabel.trim(),
+      startDate: period.startDate,
+      endDate: period.endDate,
+    };
+
+    const targetBranchId =
+      realData.onboardingSetup.orgBranch.branchId || realData.branches[0]?.id || '';
+    const activeYearLabel = `${cleanedPeriod.academicYear} · ${cleanedPeriod.semesterLabel}`;
+    const nextBranches = realData.branches.map((b) =>
+      b.id === targetBranchId ? { ...b, activeYear: activeYearLabel } : b
     );
-    recordAuditLog({
-      branchId: member.branchId,
-      module: 'Pengguna',
-      action: isNew ? 'Buat' : 'Ubah',
-      targetLabel: `${member.name} · ${member.roleLabel}`,
-      detail: `Email ${member.email}, status ${member.active === false ? 'Nonaktif' : 'Aktif'}.`,
-      isChildDataAccess: false,
-    });
+
+    const completedSteps = Array.from(
+      new Set<OnboardingStepNumber>([
+        ...realData.onboardingSetup.completedSteps,
+        3,
+      ])
+    ).sort((a, b) => a - b);
+
+    const nextSetup: OnboardingSetupState = {
+      ...realData.onboardingSetup,
+      status:
+        realData.onboardingSetup.status === 'completed'
+          ? 'completed'
+          : 'in_progress',
+      currentStep: 4,
+      completedSteps,
+      pausedForLater: false,
+      academicPeriod: cleanedPeriod,
+    };
+
+    try {
+      setRealData((prev) => ({
+        ...prev,
+        branches: nextBranches,
+        onboardingSetup: nextSetup,
+      }));
+      if (nextBranches.length > 0) {
+        await saveModuleDataInDb(activeWorkspaceId, 'branches', nextBranches);
+      }
+      await persistOnboardingSetup(nextSetup);
+      recordAuditLog({
+        branchId: targetBranchId || activeBranchId,
+        module: 'Penyiapan Awal',
+        action: 'Ubah',
+        entityType: 'sistem',
+        targetLabel: `Langkah 3 - Tahun Ajaran ${cleanedPeriod.academicYear}`,
+        detail: `Menetapkan periode aktif ${activeYearLabel} (${cleanedPeriod.startDate} s.d. ${cleanedPeriod.endDate}).`,
+        isChildDataAccess: false,
+      });
+      showToast('Langkah 3 tersimpan: tahun ajaran dan periode berjalan aktif.');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan Langkah 3 ke Cloud Firestore.',
+      };
+    }
+  };
+
+  const handleSaveOnboardingStep4 = async (
+    users: OnboardingInitialUsersData
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!canAccessOnboardingStep(4, realData.onboardingSetup.completedSteps)) {
+      return {
+        ok: false,
+        error: 'Selesaikan dan simpan Langkah 3 terlebih dahulu.',
+      };
+    }
+    const check = validateOnboardingStep4(users);
+    if (!check.valid) {
+      return { ok: false, error: check.summaryError };
+    }
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi pengguna operasional belum aktif.' };
+    }
+
+    const branchId =
+      realData.onboardingSetup.orgBranch.branchId ||
+      realData.branches[0]?.id ||
+      'all';
+
+    const ksEmail = normalizeAccountEmail(users.kepalaSekolah.email);
+    const finEmail = normalizeAccountEmail(users.stafKeuangan.email);
+    const ksId = users.kepalaSekolah.staffId || `staf-kepsek-${Date.now()}`;
+    const finId = users.stafKeuangan.staffId || `staf-keuangan-${Date.now() + 1}`;
+
+    const ksMember: StaffMember = {
+      id: ksId,
+      branchId,
+      name: users.kepalaSekolah.name.trim(),
+      roleLabel: ROLE_SPECS.kepala_sekolah.label,
+      rbacKey: 'kepala_sekolah',
+      assignedClasses: [],
+      attendanceToday: 'Hadir',
+      checkInTime: '-',
+      baseSalary: 0,
+      email: ksEmail,
+      active: true,
+    };
+
+    const finMember: StaffMember = {
+      id: finId,
+      branchId,
+      name: users.stafKeuangan.name.trim(),
+      roleLabel: ROLE_SPECS.staf_keuangan.label,
+      rbacKey: 'staf_keuangan',
+      assignedClasses: [],
+      attendanceToday: 'Hadir',
+      checkInTime: '-',
+      baseSalary: 0,
+      email: finEmail,
+      active: true,
+    };
+
+    const upsertStaffInList = (
+      list: StaffMember[],
+      member: StaffMember
+    ): StaffMember[] => {
+      const idx = list.findIndex(
+        (s) =>
+          s.id === member.id ||
+          normalizeAccountEmail(s.email) === normalizeAccountEmail(member.email)
+      );
+      if (idx >= 0) {
+        return list.map((s, i) => (i === idx ? { ...s, ...member } : s));
+      }
+      return [...list, member];
+    };
+
+    let nextStaffList = upsertStaffInList(realData.staffList, ksMember);
+    nextStaffList = upsertStaffInList(nextStaffList, finMember);
+
+    const nextBranches = realData.branches.map((b) =>
+      b.id === branchId ? { ...b, principalName: ksMember.name } : b
+    );
+
+    const cleanedUsers: OnboardingInitialUsersData = {
+      kepalaSekolah: { staffId: ksId, name: ksMember.name, email: ksEmail },
+      stafKeuangan: { staffId: finId, name: finMember.name, email: finEmail },
+    };
+
+    const completedSteps = Array.from(
+      new Set<OnboardingStepNumber>([
+        ...realData.onboardingSetup.completedSteps,
+        4,
+      ])
+    ).sort((a, b) => a - b);
+
+    const nextSetup: OnboardingSetupState = {
+      ...realData.onboardingSetup,
+      status:
+        realData.onboardingSetup.status === 'completed'
+          ? 'completed'
+          : 'in_progress',
+      currentStep: 5,
+      completedSteps,
+      pausedForLater: false,
+      initialUsers: cleanedUsers,
+    };
+
+    try {
+      const nowIso = new Date().toISOString();
+      setRealData((prev) => ({
+        ...prev,
+        staffList: nextStaffList,
+        branches: nextBranches,
+        onboardingSetup: nextSetup,
+      }));
+      await saveModuleDataInDb(activeWorkspaceId, 'staffUsers', nextStaffList);
+      if (nextBranches.length > 0) {
+        await saveModuleDataInDb(activeWorkspaceId, 'branches', nextBranches);
+      }
+
+      if (!isSuperAdminEmail(ksEmail)) {
+        await upsertUserRoleAssignmentInDb({
+          email: ksEmail,
+          workspaceId: activeWorkspaceId,
+          staffId: ksId,
+          name: ksMember.name,
+          role: 'kepala_sekolah',
+          branchId,
+          assignedClasses: [],
+          active: true,
+          invitedBy: authUser.email || currentPersona.userName,
+          updatedAt: nowIso,
+        });
+      }
+      if (!isSuperAdminEmail(finEmail)) {
+        await upsertUserRoleAssignmentInDb({
+          email: finEmail,
+          workspaceId: activeWorkspaceId,
+          staffId: finId,
+          name: finMember.name,
+          role: 'staf_keuangan',
+          branchId,
+          assignedClasses: [],
+          active: true,
+          invitedBy: authUser.email || currentPersona.userName,
+          updatedAt: nowIso,
+        });
+      }
+
+      await persistOnboardingSetup(nextSetup);
+
+      const auditEntry = await buildServerAuditEntry({
+        branchId,
+        module: 'Pengguna',
+        action: 'Buat',
+        entityType: 'sistem',
+        targetLabel: 'Langkah 4 - Undangan Kepala Sekolah & Staf Keuangan',
+        detail: `Menetapkan Kepala Sekolah (${ksMember.name} / ${ksEmail}) dan Staf Keuangan (${finMember.name} / ${finEmail}) pada cabang ${branchId}.`,
+        before: null,
+        after: {
+          'Kepala Sekolah': `${ksMember.name} (${ksEmail})`,
+          'Staf Keuangan': `${finMember.name} (${finEmail})`,
+        },
+        isChildDataAccess: false,
+      });
+      appendAuditEntryToState(auditEntry, true);
+
+      showToast(
+        'Langkah 4 tersimpan: Kepala Sekolah dan Staf Keuangan diundang ke Cloud Firestore.'
+      );
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan undangan pengguna Langkah 4.',
+      };
+    }
+  };
+
+  const handleSaveOnboardingStep5 = async (
+    fees: OnboardingOfficialFeesData
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!canAccessOnboardingStep(5, realData.onboardingSetup.completedSteps)) {
+      return {
+        ok: false,
+        error: 'Selesaikan dan simpan Langkah 4 terlebih dahulu.',
+      };
+    }
+    const enabledPrograms = realData.onboardingSetup.programs
+      .filter((p) => p.enabled)
+      .map((p) => p.program);
+    const check = validateOnboardingStep5(fees, enabledPrograms);
+    if (!check.valid) {
+      return { ok: false, error: check.summaryError };
+    }
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi pengguna operasional belum aktif.' };
+    }
+
+    const cleanedSpp: Partial<Record<ProgramLevel, number>> = {};
+    for (const prog of enabledPrograms) {
+      const val = fees.sppByProgram[prog];
+      if (typeof val === 'number' && val > 0) {
+        cleanedSpp[prog] = Math.round(val);
+      }
+    }
+
+    const cleanedFees: OnboardingOfficialFeesData = {
+      registrationFee:
+        fees.registrationFee !== null ? Math.max(0, Math.round(fees.registrationFee)) : 0,
+      sppByProgram: cleanedSpp,
+      paymentDueDay: fees.paymentDueDay,
+      feeNotes: fees.feeNotes.trim(),
+      knowledgeEntryId: OFFICIAL_FEES_KB_ID,
+    };
+
+    const completedSteps = Array.from(
+      new Set<OnboardingStepNumber>([
+        ...realData.onboardingSetup.completedSteps,
+        5,
+      ])
+    ).sort((a, b) => a - b);
+
+    const nextSetup: OnboardingSetupState = {
+      ...realData.onboardingSetup,
+      status:
+        realData.onboardingSetup.status === 'completed'
+          ? 'completed'
+          : 'in_progress',
+      currentStep: 6,
+      completedSteps,
+      pausedForLater: false,
+      officialFees: cleanedFees,
+    };
+
+    // Always creates/updates KnowledgeEntry with status 'menunggu_persetujuan' (never auto-approved)
+    const kbEntry = buildOfficialFeesKnowledgeEntry(nextSetup);
+
+    try {
+      await saveKnowledgeEntryInDb(activeWorkspaceId, kbEntry);
+      await persistOnboardingSetup(nextSetup);
+
+      setRealData((prev) => {
+        const exists = prev.knowledgeBase.some((k) => k.id === kbEntry.id);
+        return {
+          ...prev,
+          onboardingSetup: nextSetup,
+          knowledgeBase: exists
+            ? prev.knowledgeBase.map((k) => (k.id === kbEntry.id ? kbEntry : k))
+            : [kbEntry, ...prev.knowledgeBase],
+        };
+      });
+
+      recordAuditLog({
+        branchId: realData.onboardingSetup.orgBranch.branchId || activeBranchId,
+        module: 'Penyiapan Awal',
+        action: 'Buat',
+        entityType: 'sistem',
+        entityId: kbEntry.id,
+        targetLabel: `Langkah 5 - ${kbEntry.title}`,
+        detail:
+          'Biaya resmi dan SPP disimpan serta diteruskan ke Bank Pengetahuan Ailsa dengan status menunggu_persetujuan.',
+        isChildDataAccess: false,
+      });
+
+      showToast(
+        'Langkah 5 tersimpan: biaya resmi diteruskan ke Bank Pengetahuan Ailsa (menunggu persetujuan admin).'
+      );
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan Langkah 5 ke Cloud Firestore.',
+      };
+    }
+  };
+
+  const handleCompleteOnboarding = async (goToAilsa = false) => {
+    if (!canAccessOnboardingStep(6, realData.onboardingSetup.completedSteps)) {
+      showToast('Selesaikan Langkah 1 sampai 5 terlebih dahulu.', 'error');
+      return;
+    }
+    try {
+      const completedState: OnboardingSetupState = {
+        ...realData.onboardingSetup,
+        status: 'completed',
+        currentStep: 6,
+        completedSteps: [1, 2, 3, 4, 5, 6],
+        pausedForLater: false,
+        completedAt: new Date().toISOString(),
+      };
+      await persistOnboardingSetup(completedState);
+      setOnboardingDismissedThisSession(true);
+      setOnboardingWizardOpen(false);
+      setActiveSection(goToAilsa && canAccessSection(demoRole, 'ailsa') ? 'ailsa' : 'dasbor');
+      recordAuditLog({
+        branchId: completedState.orgBranch.branchId || activeBranchId,
+        module: 'Penyiapan Awal',
+        action: 'Setujui',
+        entityType: 'sistem',
+        targetLabel: 'Penyiapan Awal Selesai 100%',
+        detail: `Ruang kerja ${completedState.orgBranch.branchName} selesai disiapkan dan siap operasional.`,
+        isChildDataAccess: false,
+      });
+      showToast(
+        goToAilsa
+          ? 'Penyiapan Awal selesai 100%. Silakan tinjau dan setujui dokumen biaya di Bank Pengetahuan Ailsa.'
+          : 'Penyiapan Awal selesai 100%. Dasbor siap digunakan dengan panduan 3 alur pertama.'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menyelesaikan Penyiapan Awal.',
+        'error'
+      );
+    }
   };
 
   const handleResetWorkspaceData = async () => {
     if (demoMode) {
-      setDemoData(createDemoSeedWorkspaceData());
+      const freshSeed = await loadDemoSeedWorkspaceData();
+      setDemoData(freshSeed);
       showToast('Data contoh Mode Demo berhasil diatur ulang ke kondisi awal.');
       return;
     }
@@ -2617,9 +3959,262 @@ function BalitaCenterWorkspace() {
     }
     await runDbAction(async () => {
       await clearWorkspaceOperationalData(authUser);
+      setOnboardingDismissedThisSession(false);
+      setOnboardingWizardOpen(false);
       setRealData(createEmptyWorkspaceData());
       setActiveBranchId('all');
     }, 'Seluruh data operasional berhasil dikosongkan ke kondisi nol.');
+  };
+
+  const handleToggleBranchExtraFeature = async (
+    branchId: string,
+    key: ExtraFeatureToggleKey,
+    nextValue: boolean
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const branchObj = branches.find((b) => b.id === branchId);
+    const branchLabel = branchObj?.name || branchId;
+    const featureLabel =
+      key === 'onlinePaymentEnabled'
+        ? 'Pembayaran Online'
+        : 'Unggah Media Langsung';
+
+    if (!canManageBranchFeatureToggles(demoRole)) {
+      const errMsg =
+        'Hanya peran Owner atau Branch Manager yang boleh mengubah saklar fitur tambahan cabang.';
+      showToast(errMsg, 'error');
+      recordAuditLog({
+        branchId,
+        module: 'Pengaturan',
+        action: 'Ditolak RBAC',
+        entityType: 'sistem',
+        entityId: branchId,
+        targetLabel: `Saklar ${featureLabel} - ${branchLabel}`,
+        detail: `Peran ${currentPersona.label} mencoba mengubah saklar ${featureLabel} menjadi ${nextValue ? 'MENYALA' : 'MATI'} dan ditolak (khusus Owner / Branch Manager).`,
+        isChildDataAccess: false,
+      });
+      return { ok: false, error: errMsg };
+    }
+
+    const current = resolveBranchFeatureToggles(branchId, branchFeatureToggles);
+    const updatedItem: BranchExtraFeatureToggles = {
+      ...current,
+      [key]: nextValue,
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${currentPersona.userName} (${currentPersona.label})`,
+    };
+    const nextList: BranchExtraFeatureToggles[] = [
+      ...branchFeatureToggles.filter((item) => item.branchId !== branchId),
+      updatedItem,
+    ];
+
+    const auditEntry = await buildServerAuditEntry({
+      branchId,
+      module: 'Pengaturan',
+      action: 'Ubah',
+      entityType: 'sistem',
+      entityId: branchId,
+      targetLabel: `Saklar ${featureLabel} - ${branchLabel}`,
+      detail: `Saklar ${featureLabel} (Fitur tambahan di luar PRD Balita Center v2.0) untuk ${branchLabel} diubah dari ${current[key] ? 'MENYALA' : 'MATI'} menjadi ${nextValue ? 'MENYALA' : 'MATI'}.`,
+      before: {
+        Cabang: branchLabel,
+        'Pembayaran Online': current.onlinePaymentEnabled ? 'MENYALA' : 'MATI',
+        'Unggah Media Langsung': current.directMediaUploadEnabled ? 'MENYALA' : 'MATI',
+      },
+      after: {
+        Cabang: branchLabel,
+        'Pembayaran Online': updatedItem.onlinePaymentEnabled ? 'MENYALA' : 'MATI',
+        'Unggah Media Langsung': updatedItem.directMediaUploadEnabled
+          ? 'MENYALA'
+          : 'MATI',
+      },
+      isChildDataAccess: false,
+    });
+
+    if (demoMode) {
+      updateDemoSandbox((prev) => ({
+        ...prev,
+        branchFeatureToggles: nextList,
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 200),
+      }));
+      showToast(
+        `${featureLabel} untuk ${branchLabel} diatur ${nextValue ? 'MENYALA' : 'MATI'} (Mode Demo).`
+      );
+      return { ok: true };
+    }
+
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi ruang kerja belum siap.' };
+    }
+
+    try {
+      await saveModuleDataInDb(activeWorkspaceId, 'branchFeatureToggles', nextList);
+      setRealData((prev) => ({ ...prev, branchFeatureToggles: nextList }));
+      appendAuditEntryToState(auditEntry, true);
+      showToast(
+        `${featureLabel} untuk ${branchLabel} diatur ${nextValue ? 'MENYALA' : 'MATI'} dan tercatat di Jejak Audit.`
+      );
+      return { ok: true };
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan perubahan saklar ke Firestore.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const handleSaveManualPaymentInstruction = async (
+    branchId: string,
+    instruction: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const branchObj = branches.find((b) => b.id === branchId);
+    const branchLabel = branchObj?.name || branchId;
+
+    if (!canManageBranchFeatureToggles(demoRole)) {
+      const errMsg =
+        'Hanya peran Owner atau Branch Manager yang boleh mengubah instruksi pembayaran manual cabang.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+
+    const current = resolveBranchFeatureToggles(branchId, branchFeatureToggles);
+    const trimmed = instruction.trim();
+    const updatedItem: BranchExtraFeatureToggles = {
+      ...current,
+      manualPaymentInstruction: trimmed,
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${currentPersona.userName} (${currentPersona.label})`,
+    };
+    const nextList: BranchExtraFeatureToggles[] = [
+      ...branchFeatureToggles.filter((item) => item.branchId !== branchId),
+      updatedItem,
+    ];
+
+    const auditEntry = await buildServerAuditEntry({
+      branchId,
+      module: 'Pengaturan',
+      action: 'Ubah',
+      entityType: 'sistem',
+      entityId: branchId,
+      targetLabel: `Instruksi Pembayaran Manual - ${branchLabel}`,
+      detail: `Instruksi pembayaran manual cabang ${branchLabel} diperbarui.`,
+      before: {
+        'Instruksi Manual': current.manualPaymentInstruction || '(bawaan sistem)',
+      },
+      after: {
+        'Instruksi Manual': trimmed || '(bawaan sistem)',
+      },
+      isChildDataAccess: false,
+    });
+
+    if (demoMode) {
+      updateDemoSandbox((prev) => ({
+        ...prev,
+        branchFeatureToggles: nextList,
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 200),
+      }));
+      showToast(`Instruksi pembayaran manual ${branchLabel} diperbarui (Mode Demo).`);
+      return { ok: true };
+    }
+
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi ruang kerja belum siap.' };
+    }
+
+    try {
+      await saveModuleDataInDb(activeWorkspaceId, 'branchFeatureToggles', nextList);
+      setRealData((prev) => ({ ...prev, branchFeatureToggles: nextList }));
+      appendAuditEntryToState(auditEntry, true);
+      showToast(`Instruksi pembayaran manual ${branchLabel} tersimpan.`);
+      return { ok: true };
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan instruksi pembayaran manual.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const handleSaveBranchStampConfig = async (
+    config: BranchDocumentStampConfig
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const branchObj = branches.find((b) => b.id === config.branchId);
+    const branchLabel = branchObj?.name || config.branchId;
+
+    if (!canManageBranchStampConfig(demoRole)) {
+      const errMsg =
+        'Peran Anda tidak memiliki izin untuk mengatur tanda tangan dan stempel digital PDF.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
+
+    const prevCfg = resolveBranchStampConfig(branchObj, branchStampConfigs);
+    const normalized: BranchDocumentStampConfig = {
+      ...config,
+      signerName: config.signerName.trim(),
+      signerTitle: config.signerTitle.trim() || 'Kepala Sekolah',
+      stampLabel: config.stampLabel.trim() || branchObj?.shortName || branchLabel,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextList: BranchDocumentStampConfig[] = [
+      ...branchStampConfigs.filter((item) => item.branchId !== config.branchId),
+      normalized,
+    ];
+
+    const auditEntry = await buildServerAuditEntry({
+      branchId: config.branchId,
+      module: 'Pengaturan',
+      action: 'Ubah',
+      entityType: 'sistem',
+      entityId: config.branchId,
+      targetLabel: `Tanda Tangan & Stempel PDF - ${branchLabel}`,
+      detail: `Pengaturan tanda tangan/stempel digital PDF untuk ${branchLabel} diperbarui.`,
+      before: {
+        Aktif: prevCfg.enabled ? 'Ya' : 'Tidak',
+        Penandatangan: prevCfg.signerName || '(kosong)',
+        Jabatan: prevCfg.signerTitle || '(kosong)',
+        'Label Stempel': prevCfg.stampLabel || '(kosong)',
+      },
+      after: {
+        Aktif: normalized.enabled ? 'Ya' : 'Tidak',
+        Penandatangan: normalized.signerName || '(kosong)',
+        Jabatan: normalized.signerTitle || '(kosong)',
+        'Label Stempel': normalized.stampLabel || '(kosong)',
+      },
+      isChildDataAccess: false,
+    });
+
+    if (demoMode) {
+      updateDemoSandbox((prev) => ({
+        ...prev,
+        branchStampConfigs: nextList,
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 200),
+      }));
+      showToast(`Pengaturan tanda tangan & stempel PDF ${branchLabel} tersimpan (Mode Demo).`);
+      return { ok: true };
+    }
+
+    if (!authUser || !activeWorkspaceId) {
+      return { ok: false, error: 'Sesi ruang kerja belum siap.' };
+    }
+
+    try {
+      await saveModuleDataInDb(activeWorkspaceId, 'branchStampConfigs', nextList);
+      setRealData((prev) => ({ ...prev, branchStampConfigs: nextList }));
+      appendAuditEntryToState(auditEntry, true);
+      showToast(`Pengaturan tanda tangan & stempel PDF ${branchLabel} tersimpan.`);
+      return { ok: true };
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan pengaturan stempel PDF.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
   };
 
   const handleTestPermissionEnforcement = (permission: PermissionKey) => {
@@ -2642,9 +4237,17 @@ function BalitaCenterWorkspace() {
   };
 
   const handleLogout = async () => {
+    if (demoMode && !authUser) {
+      setDemoMode(false);
+      showToast('Anda telah keluar dari Mode Demo.');
+      onExitDemoToLogin?.();
+      return;
+    }
     try {
+      setDemoMode(false);
       await signOut(auth);
       showToast('Anda telah keluar dari akun Google.');
+      onExitDemoToLogin?.();
     } catch {
       showToast('Gagal keluar dari sesi. Silakan muat ulang halaman.', 'error');
     }
@@ -2684,7 +4287,7 @@ function BalitaCenterWorkspace() {
   };
 
   // Loading state while verifying Firebase Auth session
-  if (!authReady) {
+  if (!authReady && !demoMode) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FFF9F0] p-6">
         <div className="flex items-center gap-3 rounded-2xl border border-[#E6EAF2] bg-white px-6 py-4 text-sm font-medium text-[#16233F]">
@@ -2695,21 +4298,92 @@ function BalitaCenterWorkspace() {
     );
   }
 
-  // Real Google OAuth 2.0 Login Screen with 10-Role PRD Selector
-  if (!authUser) {
+  // Separated Login Screen: Operational Google Login (NO role picker) vs Mode Demo (10-role picker)
+  if (!demoMode && !authUser) {
     return (
       <LoginScreen
-        selectedRole={demoRole}
-        onSelectRole={(role) => {
-          explicitLoginRoleRef.current = true;
-          applyRoleContext(role, true);
-        }}
+        selectedDemoRole={selectedLoginDemoRole}
+        onSelectDemoRole={setSelectedLoginDemoRole}
+        onEnterDemoMode={handleEnterDemoMode}
       />
     );
   }
 
+  // Operational mode: waiting for /userRoles/{email} verification
+  if (!demoMode && authUser && !roleCheckReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FFF9F0] p-6">
+        <div className="flex items-center gap-3 rounded-2xl border border-[#E6EAF2] bg-white px-6 py-4 text-sm font-medium text-[#16233F]">
+          <Loader2 className="h-5 w-5 animate-spin text-[#173FAD]" />
+          <span>Memeriksa penetapan peran akun sekolah Anda...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Operational mode gate: accounts without an active role CANNOT enter any module
+  if (
+    !demoMode &&
+    authUser &&
+    operationalAccess &&
+    operationalAccess.status !== 'authorized'
+  ) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FFF9F0] px-4 py-10">
+        <div className="w-full max-w-lg rounded-[24px] border border-[#F3B7B2] bg-white p-8 shadow-[0_18px_48px_rgba(22,35,63,0.08)]">
+          <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FDECEA] text-[#B3261E]">
+            <Lock className="h-6 w-6" />
+          </span>
+          <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-[#B3261E]">
+            Akses Ruang Kerja Operasional Terkunci
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold text-[#16233F]">
+            {operationalAccess.reason}
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-[#5A6B8A]">
+            Pada Mode Operasional, peran tidak dipilih di layar masuk. Akun Google Anda harus diundang dan ditetapkan perannya oleh Super Admin atau Owner melalui modul <strong>Pengguna</strong> sebelum dapat mengakses modul apa pun.
+          </p>
+
+          <div className="mt-5 rounded-xl border border-[#E6EAF2] bg-[#FFF9F0] px-4 py-3 text-xs">
+            <p className="text-[#5A6B8A]">Akun Google yang sedang masuk:</p>
+            <p className="mt-1 font-mono font-semibold text-[#16233F]">
+              {authUser.email || '(email tidak tersedia)'}
+            </p>
+            <p className="mt-1 text-[#5A6B8A]">
+              Status penetapan:{' '}
+              <strong className="text-[#B3261E]">
+                {operationalAccess.status === 'inactive'
+                  ? 'Dinonaktifkan oleh admin'
+                  : 'Belum memiliki peran'}
+              </strong>
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => setRoleRecheckTick((v) => v + 1)}
+              className="btn-press inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#173FAD] px-4 text-sm font-semibold text-white hover:bg-[#102C7A]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Periksa Ulang Peran
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="btn-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6EAF2] bg-white px-4 text-sm font-semibold text-[#B3261E] hover:bg-[#FDECEA]"
+            >
+              <LogOut className="h-4 w-4" />
+              Keluar Akun Google
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Loading state while bootstrapping Cloud Firestore workspace on first login
-  if (!workspaceReady) {
+  if (!demoMode && !workspaceReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FFF9F0] p-6">
         <div className="flex items-center gap-3 rounded-2xl border border-[#E6EAF2] bg-white px-6 py-4 text-sm font-medium text-[#16233F]">
@@ -2730,19 +4404,16 @@ function BalitaCenterWorkspace() {
         demoMode={demoMode}
         demoRole={demoRole}
         onChangeRole={handleChangeRole}
+        onExitDemoMode={() => handleToggleDemoMode(false)}
+        assignedClasses={effectiveAssignedClasses}
+        operationalAccountName={currentPersona.userName}
         branches={branches}
         activeBranchId={activeBranchId}
         onChangeBranch={handleChangeBranch}
         notifications={notifications}
         onClickNotification={handleClickNotification}
         onMarkAllRead={handleMarkAllRead}
-        childrenList={
-          demoRole === 'orang_tua'
-            ? parentChild
-              ? [parentChild]
-              : []
-            : childrenList
-        }
+        childrenList={roleScopedChildren}
         parentChildLabel={
           parentChild
             ? `${parentChild.fullName} (${parentChild.program})`
@@ -2753,8 +4424,8 @@ function BalitaCenterWorkspace() {
           handleSelectSection('anak');
         }}
         onLogoutToLogin={() => void handleLogout()}
-        authUserEmail={authUser.email || undefined}
-        authUserDisplayName={authUser.displayName || undefined}
+        authUserEmail={authUser?.email || undefined}
+        authUserDisplayName={authUser?.displayName || undefined}
         pageTitle={PAGE_TITLES[activeSection]}
       >
         <AnimatePresence mode="wait">
@@ -2792,13 +4463,19 @@ function BalitaCenterWorkspace() {
               <DashboardView
                 demoMode={demoMode}
                 demoRole={demoRole}
+                actorName={currentPersona.userName}
+                assignedClasses={effectiveAssignedClasses}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                reports={reports}
+                childrenList={roleScopedChildren}
+                reports={roleScopedReports}
                 invoices={invoices}
                 leads={leads}
                 leaveRequests={leaveRequests}
+                onboardingSetup={onboardingSetup}
+                officialFeesKbStatus={officialFeesKbStatus}
+                canManageOnboarding={canManageOnboarding}
+                onOpenOnboardingWizard={handleOpenOnboardingWizard}
                 onNavigate={handleSelectSection}
                 onToggleDemoMode={handleToggleDemoMode}
                 onCreateDailyReport={() => {
@@ -2823,7 +4500,7 @@ function BalitaCenterWorkspace() {
 
             {activeSection === 'anak' && (
               <ChildrenView
-                childrenList={childrenList}
+                childrenList={roleScopedChildren}
                 branches={branches}
                 activeBranchId={activeBranchId}
                 selectedChildId={selectedChildId}
@@ -2845,10 +4522,12 @@ function BalitaCenterWorkspace() {
 
             {activeSection === 'daily-reports' && (
               <DailyReportsView
+                demoMode={demoMode}
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
-                reports={reports}
-                childrenList={childrenList}
+                branchFeatureToggles={branchFeatureToggles}
+                reports={roleScopedReports}
+                childrenList={roleScopedChildren}
                 staffList={staffList}
                 materials={materials}
                 openCreateDirectly={openCreateReportTrigger}
@@ -2861,17 +4540,22 @@ function BalitaCenterWorkspace() {
               <AcademicView
                 demoMode={demoMode}
                 materials={materials}
-                anecdotalNotes={anecdotalNotes}
-                screenings={screenings}
-                childrenList={childrenList}
+                anecdotalNotes={roleScopedAnecdotalNotes}
+                screenings={roleScopedScreenings}
+                childrenList={roleScopedChildren}
                 onAddAnecdotal={handleAddAnecdotal}
               />
             )}
 
             {activeSection === 'keuangan' && (
               <FinanceView
+                demoMode={demoMode}
+                organizationName={organizationName}
+                officialFees={onboardingSetup.officialFees}
                 activeBranchId={activeBranchId}
                 branches={branches}
+                branchFeatureToggles={branchFeatureToggles}
+                branchStampConfigs={branchStampConfigs}
                 invoices={invoices}
                 cashBook={cashBook}
                 childrenList={childrenList}
@@ -2897,8 +4581,14 @@ function BalitaCenterWorkspace() {
             {activeSection === 'balita-connect' && (
               <BalitaConnectView
                 demoMode={demoMode}
+                organizationName={organizationName}
+                branch={parentBranch}
+                onlinePaymentEnabled={parentBranchToggles.onlinePaymentEnabled}
+                manualPaymentInstruction={parentManualPaymentInstruction}
+                stampConfig={parentStampConfig}
                 childData={parentChild}
                 publishedReports={parentPublishedReports}
+                approvedReportCards={parentApprovedReportCards}
                 screening={parentScreening}
                 anecdotalNotes={parentAnecdotal}
                 invoices={parentInvoices}
@@ -2921,7 +4611,7 @@ function BalitaCenterWorkspace() {
                 demoMode={demoMode}
                 demoRole={demoRole}
                 branchName={activeBranchName}
-                workspaceId={authUser.uid}
+                workspaceId={activeWorkspaceId || 'demo-sandbox'}
                 knowledgeBase={knowledgeBase}
                 llmConfig={llmConfig}
                 onAddKnowledge={handleAddKnowledge}
@@ -2941,9 +4631,14 @@ function BalitaCenterWorkspace() {
                 onToggleDemoMode={handleToggleDemoMode}
                 demoRole={demoRole}
                 branches={branches}
+                branchFeatureToggles={branchFeatureToggles}
+                branchStampConfigs={branchStampConfigs}
                 llmConfig={llmConfig}
                 serverGeminiEnvAvailable={serverGeminiEnvAvailable}
-                userEmail={authUser.email || ''}
+                userEmail={authUser?.email || ''}
+                onToggleBranchExtraFeature={handleToggleBranchExtraFeature}
+                onSaveManualPaymentInstruction={handleSaveManualPaymentInstruction}
+                onSaveBranchStampConfig={handleSaveBranchStampConfig}
                 onSaveLlmConfig={handleSaveLlmConfig}
                 onResetWorkspaceData={handleResetWorkspaceData}
                 onTestPermissionEnforcement={handleTestPermissionEnforcement}
@@ -2964,8 +4659,8 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                anecdotalNotes={anecdotalNotes}
+                childrenList={roleScopedChildren}
+                anecdotalNotes={roleScopedAnecdotalNotes}
                 actorName={currentPersona.userName}
                 onAddAnecdotal={handleAddAnecdotal}
               />
@@ -2976,8 +4671,8 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                observations={talentObservations}
+                childrenList={roleScopedChildren}
+                observations={roleScopedTalents}
                 actorName={currentPersona.userName}
                 onAddObservation={handleAddTalentObservation}
               />
@@ -2987,8 +4682,8 @@ function BalitaCenterWorkspace() {
               <SkriningView
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
-                childrenList={childrenList}
-                screenings={screenings}
+                childrenList={roleScopedChildren}
+                screenings={roleScopedScreenings}
                 actorName={currentPersona.userName}
                 onSaveScreening={handleSaveScreening}
               />
@@ -2996,14 +4691,17 @@ function BalitaCenterWorkspace() {
 
             {activeSection === 'rapor' && (
               <RaporView
+                demoMode={demoMode}
+                organizationName={organizationName}
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                reports={reports}
-                anecdotalNotes={anecdotalNotes}
-                screenings={screenings}
-                reportCards={reportCards}
+                branchStampConfigs={branchStampConfigs}
+                childrenList={roleScopedChildren}
+                reports={roleScopedReports}
+                anecdotalNotes={roleScopedAnecdotalNotes}
+                screenings={roleScopedScreenings}
+                reportCards={roleScopedReportCards}
                 actorName={currentPersona.userName}
                 onSaveReportCard={handleSaveReportCard}
               />
@@ -3014,7 +4712,7 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
+                childrenList={roleScopedChildren}
                 staffList={staffList}
                 onToggleChildAttendance={handleToggleAttendance}
                 onToggleStaffAttendance={handleToggleStaffAttendance}
@@ -3047,8 +4745,8 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                messages={parentMessages}
+                childrenList={roleScopedChildren}
+                messages={roleScopedMessages}
                 announcements={announcements}
                 actorName={currentPersona.userName}
                 onSendSchoolMessage={handleSendSchoolMessage}
@@ -3061,7 +4759,7 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
+                childrenList={roleScopedChildren}
                 letters={letters}
                 onSaveLetter={handleSaveLetter}
               />
@@ -3083,7 +4781,7 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
+                childrenList={roleScopedChildren}
                 feedbacks={feedbacks}
                 actorName={currentPersona.userName}
                 onSaveFeedback={handleSaveFeedback}
@@ -3107,8 +4805,8 @@ function BalitaCenterWorkspace() {
                 demoRole={demoRole}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                pointAwards={pointAwards}
+                childrenList={roleScopedChildren}
+                pointAwards={roleScopedPoints}
                 actorName={currentPersona.userName}
                 onAddPointAward={handleAddPointAward}
               />
@@ -3117,11 +4815,12 @@ function BalitaCenterWorkspace() {
             {activeSection === 'portal-guru' && (
               <PortalGuruView
                 demoRole={demoRole}
+                assignedClasses={effectiveAssignedClasses}
                 activeBranchId={activeBranchId}
                 branches={branches}
-                childrenList={childrenList}
-                reports={reports}
-                anecdotalNotes={anecdotalNotes}
+                childrenList={roleScopedChildren}
+                reports={roleScopedReports}
+                anecdotalNotes={roleScopedAnecdotalNotes}
                 reflections={reflections}
                 staffList={staffList}
                 actorName={currentPersona.userName}
@@ -3213,6 +4912,28 @@ function BalitaCenterWorkspace() {
         </AnimatePresence>
       </AppShell>
 
+      {/* Operational Mode 6-Step Sequential Onboarding Wizard */}
+      <AnimatePresence>
+        {effectiveOnboardingWizardOpen && (
+          <OnboardingWizard
+            open={effectiveOnboardingWizardOpen}
+            setupState={realData.onboardingSetup}
+            initialStep={
+              onboardingRequestedStep ||
+              getHighestUnlockedStep(realData.onboardingSetup.completedSteps)
+            }
+            officialFeesKbStatus={officialFeesKbStatus}
+            onSaveStep1={handleSaveOnboardingStep1}
+            onSaveStep2={handleSaveOnboardingStep2}
+            onSaveStep3={handleSaveOnboardingStep3}
+            onSaveStep4={handleSaveOnboardingStep4}
+            onSaveStep5={handleSaveOnboardingStep5}
+            onCompleteOnboarding={handleCompleteOnboarding}
+            onPauseForLater={handlePauseOnboarding}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Immediate Action Feedback Toast (Success or RBAC Error) */}
       <AnimatePresence>
         {toast && (
@@ -3250,10 +4971,10 @@ function BalitaCenterWorkspace() {
   );
 }
 
-export function BalitaCenterApp() {
+export function BalitaCenterApp(props: BalitaCenterAppProps = {}) {
   return (
     <ErrorBoundary>
-      <BalitaCenterWorkspace />
+      <BalitaCenterWorkspace {...props} />
     </ErrorBoundary>
   );
 }

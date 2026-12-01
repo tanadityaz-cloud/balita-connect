@@ -6,7 +6,9 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  CreditCard,
   Database,
+  FileCheck2,
   Filter,
   KeyRound,
   Loader2,
@@ -16,9 +18,18 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { StatusChip } from '@/components/ui-primitives';
+import {
+  canManageBranchFeatureToggles,
+  canManageBranchStampConfig,
+  EXTRA_FEATURE_DISCLAIMER,
+  resolveBranchFeatureToggles,
+  resolveBranchStampConfig,
+} from '@/lib/branch-features';
 import {
   LLM_PROVIDER_ORDER,
   LLM_PROVIDER_PRESETS,
@@ -36,7 +47,14 @@ import {
 } from '@/lib/rbac';
 import { cn } from '@/lib/utils';
 import type { LlmProviderName } from '@/lib/firestore-store';
-import type { Branch, DemoRole, SchoolLlmConfigPublic } from '@/lib/types';
+import type {
+  Branch,
+  BranchDocumentStampConfig,
+  BranchExtraFeatureToggles,
+  DemoRole,
+  ExtraFeatureToggleKey,
+  SchoolLlmConfigPublic,
+} from '@/lib/types';
 
 export type LlmProviderOption = LlmProviderName;
 
@@ -53,9 +71,23 @@ interface SettingsViewProps {
   onToggleDemoMode: (next: boolean) => void;
   demoRole: DemoRole;
   branches: Branch[];
+  branchFeatureToggles: BranchExtraFeatureToggles[];
+  branchStampConfigs: BranchDocumentStampConfig[];
   llmConfig: SchoolLlmConfigPublic;
   serverGeminiEnvAvailable: boolean;
   userEmail: string;
+  onToggleBranchExtraFeature: (
+    branchId: string,
+    key: ExtraFeatureToggleKey,
+    nextValue: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSaveManualPaymentInstruction: (
+    branchId: string,
+    instruction: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSaveBranchStampConfig: (
+    config: BranchDocumentStampConfig
+  ) => Promise<{ ok: boolean; error?: string }>;
   onSaveLlmConfig: (input: SaveLlmConfigInput) => Promise<{ ok: boolean; error?: string }>;
   onResetWorkspaceData: () => Promise<void>;
   onTestPermissionEnforcement: (permission: PermissionKey) => {
@@ -79,9 +111,14 @@ export function SettingsView({
   onToggleDemoMode,
   demoRole,
   branches,
+  branchFeatureToggles,
+  branchStampConfigs,
   llmConfig,
   serverGeminiEnvAvailable,
   userEmail,
+  onToggleBranchExtraFeature,
+  onSaveManualPaymentInstruction,
+  onSaveBranchStampConfig,
   onSaveLlmConfig,
   onResetWorkspaceData,
   onTestPermissionEnforcement,
@@ -100,6 +137,57 @@ export function SettingsView({
   const [savedNotice, setSavedNotice] = useState('');
   const [resetting, setResetting] = useState(false);
   const [confirmClearReal, setConfirmClearReal] = useState(false);
+
+  // Per-branch extra feature toggle & PDF stamp state
+  const [selectedToggleBranchId, setSelectedToggleBranchId] = useState<string>(
+    branches[0]?.id || ''
+  );
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [toggleFeedback, setToggleFeedback] = useState<{
+    tone: 'ok' | 'error';
+    message: string;
+  } | null>(null);
+  const [manualNoteDraft, setManualNoteDraft] = useState<string>('');
+  const [savingManualNote, setSavingManualNote] = useState(false);
+  const [stampDraftEnabled, setStampDraftEnabled] = useState<boolean>(false);
+  const [stampDraftSignerName, setStampDraftSignerName] = useState<string>('');
+  const [stampDraftSignerTitle, setStampDraftSignerTitle] =
+    useState<string>('Kepala Sekolah');
+  const [stampDraftLabel, setStampDraftLabel] = useState<string>('');
+  const [savingStamp, setSavingStamp] = useState(false);
+  const [stampNotice, setStampNotice] = useState<{
+    tone: 'ok' | 'error';
+    message: string;
+  } | null>(null);
+
+  const effectiveToggleBranch =
+    branches.find((b) => b.id === selectedToggleBranchId) || branches[0] || null;
+  const activeBranchToggles = resolveBranchFeatureToggles(
+    effectiveToggleBranch?.id,
+    branchFeatureToggles
+  );
+  const activeBranchStamp = resolveBranchStampConfig(
+    effectiveToggleBranch,
+    branchStampConfigs
+  );
+
+  const branchSyncKey = `${effectiveToggleBranch?.id || ''}|${
+    activeBranchToggles.manualPaymentInstruction || ''
+  }|${activeBranchStamp.enabled}|${activeBranchStamp.signerName}|${
+    activeBranchStamp.signerTitle
+  }|${activeBranchStamp.stampLabel}`;
+  const [lastBranchSyncKey, setLastBranchSyncKey] = useState('');
+  if (branchSyncKey !== lastBranchSyncKey) {
+    setLastBranchSyncKey(branchSyncKey);
+    if (effectiveToggleBranch && effectiveToggleBranch.id !== selectedToggleBranchId) {
+      setSelectedToggleBranchId(effectiveToggleBranch.id);
+    }
+    setManualNoteDraft(activeBranchToggles.manualPaymentInstruction || '');
+    setStampDraftEnabled(activeBranchStamp.enabled);
+    setStampDraftSignerName(activeBranchStamp.signerName);
+    setStampDraftSignerTitle(activeBranchStamp.signerTitle);
+    setStampDraftLabel(activeBranchStamp.stampLabel);
+  }
 
   const syncedKey = `${llmConfig.provider}|${llmConfig.baseUrl}|${llmConfig.model}`;
   const [lastSyncedKey, setLastSyncedKey] = useState(syncedKey);
@@ -128,8 +216,106 @@ export function SettingsView({
   } | null>(null);
 
   const canManageSystem = hasPermission(demoRole, PERMISSIONS.SYSTEM_SETTINGS);
+  const canToggleExtraFeatures = canManageBranchFeatureToggles(demoRole);
+  const canEditStamp = canManageBranchStampConfig(demoRole);
   const activeRoleSpec = ROLE_SPECS[demoRole];
   const activePreset = LLM_PROVIDER_PRESETS[selectedProvider];
+
+  const handleToggleExtraFeatureClick = async (
+    key: ExtraFeatureToggleKey,
+    nextVal: boolean
+  ) => {
+    if (!effectiveToggleBranch) return;
+    setToggleFeedback(null);
+    setTogglingKey(`${effectiveToggleBranch.id}:${key}`);
+    try {
+      const res = await onToggleBranchExtraFeature(
+        effectiveToggleBranch.id,
+        key,
+        nextVal
+      );
+      if (!res.ok) {
+        setToggleFeedback({
+          tone: 'error',
+          message:
+            res.error ||
+            'Perubahan saklar ditolak. Hanya Owner atau Branch Manager yang berwenang.',
+        });
+      } else {
+        const label =
+          key === 'onlinePaymentEnabled'
+            ? 'Pembayaran Online'
+            : 'Unggah Media Langsung';
+        setToggleFeedback({
+          tone: 'ok',
+          message: `${label} untuk ${effectiveToggleBranch.name} sekarang ${
+            nextVal ? 'MENYALA' : 'MATI'
+          } dan tercatat di Jejak Audit.`,
+        });
+      }
+    } finally {
+      setTogglingKey(null);
+    }
+  };
+
+  const handleSaveManualInstructionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveToggleBranch) return;
+    setToggleFeedback(null);
+    setSavingManualNote(true);
+    try {
+      const res = await onSaveManualPaymentInstruction(
+        effectiveToggleBranch.id,
+        manualNoteDraft.trim()
+      );
+      if (!res.ok) {
+        setToggleFeedback({
+          tone: 'error',
+          message: res.error || 'Gagal menyimpan instruksi pembayaran manual.',
+        });
+      } else {
+        setToggleFeedback({
+          tone: 'ok',
+          message: `Instruksi pembayaran manual untuk ${effectiveToggleBranch.name} tersimpan.`,
+        });
+      }
+    } finally {
+      setSavingManualNote(false);
+    }
+  };
+
+  const handleSaveStampSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveToggleBranch) return;
+    setStampNotice(null);
+    setSavingStamp(true);
+    try {
+      const res = await onSaveBranchStampConfig({
+        branchId: effectiveToggleBranch.id,
+        enabled: stampDraftEnabled,
+        signerName: stampDraftSignerName.trim(),
+        signerTitle: stampDraftSignerTitle.trim() || 'Kepala Sekolah',
+        stampLabel:
+          stampDraftLabel.trim() ||
+          effectiveToggleBranch.shortName ||
+          effectiveToggleBranch.name,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!res.ok) {
+        setStampNotice({
+          tone: 'error',
+          message: res.error || 'Gagal menyimpan pengaturan stempel digital.',
+        });
+      } else {
+        setStampNotice({
+          tone: 'ok',
+          message: `Pengaturan stempel dan penandatangan PDF untuk ${effectiveToggleBranch.name} tersimpan.`,
+        });
+      }
+    } finally {
+      setSavingStamp(false);
+    }
+  };
 
   const displayedRoles = useMemo(
     () => (focusRole === 'all' ? ROLE_ORDER : [focusRole]),
@@ -363,6 +549,360 @@ export function SettingsView({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Per-Branch Extra Feature Toggles (Outside PRD Balita Center v2.0) */}
+      <section
+        aria-label="Saklar Fitur Tambahan per Cabang"
+        className="rounded-[20px] border border-[#E6EAF2] bg-white p-6"
+      >
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF9F0] text-[#173FAD]">
+              <SlidersHorizontal className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="font-display text-lg font-bold text-[#16233F]">
+                Saklar Fitur Tambahan per Cabang
+              </h3>
+              <p className="mt-1 max-w-2xl text-sm text-[#5A6B8A]">
+                Kendalikan fitur ekstra secara terpisah per cabang. Keduanya bawaan <strong>MATI</strong> agar perilaku aplikasi tetap persis mengikuti PRD Balita Center v2.0 sampai diaktifkan secara sadar.
+              </p>
+              <p className="mt-1.5 text-xs font-semibold text-[#92400E]">
+                {EXTRA_FEATURE_DISCLAIMER} · Perubahan hanya boleh oleh Owner atau Branch Manager dan otomatis dicatat ke Jejak Audit.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6B8A]">
+            {canToggleExtraFeatures ? (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0E4D45]">
+                <CheckCircle2 className="h-4 w-4 text-[#008F83]" />
+                Peran Anda ({activeRoleSpec.label}) berwenang mengubah saklar
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#92400E]">
+                <Lock className="h-4 w-4 text-[#D97706]" />
+                Terkunci untuk peran {activeRoleSpec.label} (khusus Owner / Branch Manager)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {branches.length === 0 ? (
+          <div className="mt-5 rounded-2xl border border-dashed border-[#CBD5E1] bg-[#FFF9F0]/60 p-6 text-center">
+            <p className="text-sm font-semibold text-[#16233F]">
+              Belum ada cabang untuk dikonfigurasi
+            </p>
+            <p className="mt-1 text-xs text-[#5A6B8A]">
+              Tambahkan cabang pertama melalui Penyiapan Awal atau menu Cabang terlebih dahulu.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-5 space-y-5">
+            {/* Branch selector tabs */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#E6EAF2] pb-3">
+              {branches.map((br) => {
+                const brToggles = resolveBranchFeatureToggles(
+                  br.id,
+                  branchFeatureToggles
+                );
+                const isSelected = effectiveToggleBranch?.id === br.id;
+                const activeCount =
+                  Number(brToggles.onlinePaymentEnabled) +
+                  Number(brToggles.directMediaUploadEnabled);
+                return (
+                  <button
+                    key={br.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedToggleBranchId(br.id);
+                      setToggleFeedback(null);
+                      setStampNotice(null);
+                    }}
+                    className={cn(
+                      'btn-press inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors',
+                      isSelected
+                        ? 'border-[#173FAD] bg-[#173FAD] text-white'
+                        : 'border-[#E6EAF2] bg-white text-[#16233F] hover:border-[#173FAD]/40'
+                    )}
+                  >
+                    <span>{br.shortName || br.name}</span>
+                    <span
+                      className={cn(
+                        'font-mono text-[11px]',
+                        isSelected ? 'text-white/85' : 'text-[#5A6B8A]'
+                      )}
+                    >
+                      ({activeCount}/2 aktif)
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {effectiveToggleBranch && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Toggle 1: Pembayaran Online */}
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/45 p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#173FAD]" />
+                        <div>
+                          <h4 className="font-display text-sm font-bold text-[#16233F]">
+                            Pembayaran Online
+                          </h4>
+                          <p className="mt-0.5 text-xs font-semibold text-[#92400E]">
+                            {EXTRA_FEATURE_DISCLAIMER}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={activeBranchToggles.onlinePaymentEnabled}
+                        aria-label={`Saklar Pembayaran Online untuk ${effectiveToggleBranch.name}`}
+                        disabled={
+                          togglingKey ===
+                          `${effectiveToggleBranch.id}:onlinePaymentEnabled`
+                        }
+                        onClick={() =>
+                          void handleToggleExtraFeatureClick(
+                            'onlinePaymentEnabled',
+                            !activeBranchToggles.onlinePaymentEnabled
+                          )
+                        }
+                        className={cn(
+                          'relative inline-flex h-11 w-16 shrink-0 items-center rounded-xl p-1 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#173FAD]',
+                          activeBranchToggles.onlinePaymentEnabled
+                            ? 'bg-[#008F83]'
+                            : 'bg-[#CBD5E1]',
+                          !canToggleExtraFeatures && 'opacity-70'
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-block h-9 w-7 rounded-lg bg-white shadow-xs transition-transform duration-200',
+                            activeBranchToggles.onlinePaymentEnabled
+                              ? 'translate-x-7'
+                              : 'translate-x-0'
+                          )}
+                        />
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs leading-relaxed text-[#5A6B8A]">
+                      Status untuk <strong>{effectiveToggleBranch.name}</strong>:{' '}
+                      <strong className="text-[#16233F]">
+                        {activeBranchToggles.onlinePaymentEnabled
+                          ? 'MENYALA (Tombol bayar dan modal checkout tampil)'
+                          : 'MATI (Bawaan PRD: tagihan, instruksi manual, dan status konfirmasi staf)'}
+                      </strong>
+                      .
+                    </p>
+                  </div>
+
+                  {/* Optional Manual Payment Instruction */}
+                  <form
+                    onSubmit={(e) => void handleSaveManualInstructionSubmit(e)}
+                    className="space-y-2 border-t border-[#E6EAF2] pt-3"
+                  >
+                    <label
+                      htmlFor="manual-payment-instruction"
+                      className="block text-xs font-semibold text-[#16233F]"
+                    >
+                      Instruksi Pembayaran Manual Cabang (tampil saat saklar MATI)
+                    </label>
+                    <textarea
+                      id="manual-payment-instruction"
+                      rows={2}
+                      value={manualNoteDraft}
+                      onChange={(e) => setManualNoteDraft(e.target.value)}
+                      disabled={!canToggleExtraFeatures || savingManualNote}
+                      placeholder="Contoh: Transfer ke Rekening Sekolah atau bayar langsung di loket cabang, lalu kirim bukti ke WhatsApp staf keuangan."
+                      className="w-full rounded-xl border border-[#D4DCEB] bg-white p-2.5 text-xs text-[#16233F] focus:border-[#173FAD] focus:outline-none disabled:bg-[#F8FAFC] disabled:text-[#5A6B8A]"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={!canToggleExtraFeatures || savingManualNote}
+                        className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#173FAD] bg-white px-3 text-xs font-semibold text-[#173FAD] hover:bg-[#EEF4FF] disabled:opacity-50"
+                      >
+                        {savingManualNote ? 'Menyimpan...' : 'Simpan Instruksi Manual'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* Toggle 2: Unggah Media Langsung */}
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/45 p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <Upload className="mt-0.5 h-5 w-5 shrink-0 text-[#008F83]" />
+                        <div>
+                          <h4 className="font-display text-sm font-bold text-[#16233F]">
+                            Unggah Media Langsung
+                          </h4>
+                          <p className="mt-0.5 text-xs font-semibold text-[#92400E]">
+                            {EXTRA_FEATURE_DISCLAIMER}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={activeBranchToggles.directMediaUploadEnabled}
+                        aria-label={`Saklar Unggah Media Langsung untuk ${effectiveToggleBranch.name}`}
+                        disabled={
+                          togglingKey ===
+                          `${effectiveToggleBranch.id}:directMediaUploadEnabled`
+                        }
+                        onClick={() =>
+                          void handleToggleExtraFeatureClick(
+                            'directMediaUploadEnabled',
+                            !activeBranchToggles.directMediaUploadEnabled
+                          )
+                        }
+                        className={cn(
+                          'relative inline-flex h-11 w-16 shrink-0 items-center rounded-xl p-1 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#173FAD]',
+                          activeBranchToggles.directMediaUploadEnabled
+                            ? 'bg-[#008F83]'
+                            : 'bg-[#CBD5E1]',
+                          !canToggleExtraFeatures && 'opacity-70'
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-block h-9 w-7 rounded-lg bg-white shadow-xs transition-transform duration-200',
+                            activeBranchToggles.directMediaUploadEnabled
+                              ? 'translate-x-7'
+                              : 'translate-x-0'
+                          )}
+                        />
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs leading-relaxed text-[#5A6B8A]">
+                      Status untuk <strong>{effectiveToggleBranch.name}</strong>:{' '}
+                      <strong className="text-[#16233F]">
+                        {activeBranchToggles.directMediaUploadEnabled
+                          ? 'MENYALA (Unggah berkas foto JPG/PNG/WebP langsung ke server aktif)'
+                          : 'MATI (Bawaan PRD: foto dokumentasi laporan harian dimasukkan melalui URL)'}
+                      </strong>
+                      .
+                    </p>
+                  </div>
+
+                  {/* PDF Digital Signature & Stamp Config for Selected Branch */}
+                  <form
+                    onSubmit={(e) => void handleSaveStampSubmit(e)}
+                    className="space-y-3 border-t border-[#E6EAF2] pt-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <FileCheck2 className="h-4 w-4 text-[#173FAD]" />
+                        <span className="text-xs font-bold text-[#16233F]">
+                          Tanda Tangan &amp; Stempel Digital PDF ({effectiveToggleBranch.shortName})
+                        </span>
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#16233F]">
+                        <input
+                          type="checkbox"
+                          checked={stampDraftEnabled}
+                          disabled={!canEditStamp || savingStamp}
+                          onChange={(e) => setStampDraftEnabled(e.target.checked)}
+                          className="h-4 w-4 rounded border-[#CBD5E1] accent-[#173FAD]"
+                        />
+                        Tampilkan di PDF
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        aria-label="Nama penandatangan PDF"
+                        value={stampDraftSignerName}
+                        disabled={!canEditStamp || savingStamp}
+                        onChange={(e) => setStampDraftSignerName(e.target.value)}
+                        placeholder="Nama penandatangan"
+                        className="min-h-[40px] rounded-xl border border-[#D4DCEB] bg-white px-2.5 text-xs text-[#16233F]"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Jabatan penandatangan PDF"
+                        value={stampDraftSignerTitle}
+                        disabled={!canEditStamp || savingStamp}
+                        onChange={(e) => setStampDraftSignerTitle(e.target.value)}
+                        placeholder="Jabatan (mis. Kepala Sekolah)"
+                        className="min-h-[40px] rounded-xl border border-[#D4DCEB] bg-white px-2.5 text-xs text-[#16233F]"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Teks stempel digital"
+                        value={stampDraftLabel}
+                        disabled={!canEditStamp || savingStamp}
+                        onChange={(e) => setStampDraftLabel(e.target.value)}
+                        placeholder="Teks stempel cabang"
+                        className="min-h-[40px] rounded-xl border border-[#D4DCEB] bg-white px-2.5 text-xs text-[#16233F]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#5A6B8A]">
+                        Dipakai pada ekspor PDF satu halaman Kwitansi SPP &amp; Rapor resmi.
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={!canEditStamp || savingStamp}
+                        className="btn-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#173FAD] px-3 text-xs font-semibold text-white hover:bg-[#102C7A] disabled:opacity-50"
+                      >
+                        {savingStamp ? 'Menyimpan...' : 'Simpan Stempel PDF'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {toggleFeedback && (
+              <div
+                role={toggleFeedback.tone === 'error' ? 'alert' : 'status'}
+                className={cn(
+                  'flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium',
+                  toggleFeedback.tone === 'ok'
+                    ? 'border-[#BCE9D7] bg-[#E6F7F4] text-[#0E4D45]'
+                    : 'border-[#F3B7B2] bg-[#FDECEA] text-[#8C1D18]'
+                )}
+              >
+                {toggleFeedback.tone === 'ok' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#008F83]" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E]" />
+                )}
+                <span>{toggleFeedback.message}</span>
+              </div>
+            )}
+
+            {stampNotice && (
+              <div
+                role={stampNotice.tone === 'error' ? 'alert' : 'status'}
+                className={cn(
+                  'flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium',
+                  stampNotice.tone === 'ok'
+                    ? 'border-[#BCE9D7] bg-[#E6F7F4] text-[#0E4D45]'
+                    : 'border-[#F3B7B2] bg-[#FDECEA] text-[#8C1D18]'
+                )}
+              >
+                {stampNotice.tone === 'ok' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#008F83]" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E]" />
+                )}
+                <span>{stampNotice.message}</span>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Interactive Role-Permission Matrix (10 Roles x 23 Permissions = 105 Mappings) */}

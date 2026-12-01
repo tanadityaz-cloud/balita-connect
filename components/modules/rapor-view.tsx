@@ -5,9 +5,11 @@ import {
   Award,
   CheckCircle2,
   ClipboardList,
+  Eye,
   FileCheck2,
+  FileDown,
+  Loader2,
   Plus,
-  Printer,
   Send,
 } from 'lucide-react';
 import {
@@ -16,11 +18,13 @@ import {
   Modal,
   StatusChip,
 } from '@/components/ui-primitives';
+import { resolveBranchStampConfig } from '@/lib/branch-features';
 import { hasPermission, PERMISSIONS } from '@/lib/rbac';
 import { cn, formatShortDate } from '@/lib/utils';
 import type {
   AnecdotalNote,
   Branch,
+  BranchDocumentStampConfig,
   Child,
   DailyReport,
   DemoRole,
@@ -31,9 +35,12 @@ import type {
 } from '@/lib/types';
 
 interface RaporViewProps {
+  demoMode?: boolean;
+  organizationName: string;
   demoRole: DemoRole;
   activeBranchId: string;
   branches: Branch[];
+  branchStampConfigs: BranchDocumentStampConfig[];
   childrenList: Child[];
   reports: DailyReport[];
   anecdotalNotes: AnecdotalNote[];
@@ -63,9 +70,12 @@ function getRaporStatusMeta(status: ReportCardStatus) {
 }
 
 export function RaporView({
+  demoMode = false,
+  organizationName,
   demoRole,
   activeBranchId,
   branches,
+  branchStampConfigs,
   childrenList,
   reports,
   anecdotalNotes,
@@ -77,6 +87,8 @@ export function RaporView({
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [principalNoteInput, setPrincipalNoteInput] = useState('');
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newChildId, setNewChildId] = useState('');
   const [newPeriod, setNewPeriod] = useState('Semester Ganjil 2026/2027');
@@ -225,6 +237,35 @@ export function RaporView({
     );
   };
 
+  const handleDownloadApprovedPdf = async () => {
+    if (!activeCard || !activeChild || activeCard.status !== 'terbit') return;
+    setPdfError('');
+    setDownloadingPdf(true);
+    try {
+      const { downloadReportCardPdf } = await import('@/lib/pdf-export');
+      const stampConfig = resolveBranchStampConfig(
+        activeBranch,
+        branchStampConfigs
+      );
+      await downloadReportCardPdf({
+        organizationName,
+        branch: activeBranch,
+        reportCard: activeCard,
+        child: activeChild,
+        stampConfig,
+        demoMode,
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuat berkas PDF rapor resmi.'
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -347,9 +388,29 @@ export function RaporView({
                     onClick={() => setPrintPreviewOpen(true)}
                     className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E6EAF2] bg-white px-3.5 text-xs font-semibold text-[#16233F] hover:bg-[#FFF9F0]"
                   >
-                    <Printer className="h-4 w-4 text-[#173FAD]" />
-                    Pratinjau Cetak
+                    <Eye className="h-4 w-4 text-[#173FAD]" />
+                    Pratinjau
                   </button>
+
+                  {activeCard.status === 'terbit' ? (
+                    <button
+                      type="button"
+                      disabled={downloadingPdf}
+                      onClick={() => void handleDownloadApprovedPdf()}
+                      className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#008F83] px-4 text-xs font-semibold text-white hover:bg-[#006F66] disabled:opacity-60"
+                    >
+                      {downloadingPdf ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <FileDown className="h-4 w-4" />
+                      )}
+                      {downloadingPdf ? 'Membuat PDF...' : 'Unduh Rapor PDF'}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-[#5A6B8A]">
+                      Unduh PDF aktif setelah disetujui Kepsek
+                    </span>
+                  )}
 
                   {canCompose && activeCard.status === 'draft' && (
                     <button
@@ -363,6 +424,15 @@ export function RaporView({
                   )}
                 </div>
               </div>
+
+              {pdfError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[#F6C5C0] bg-[#FDECEA] px-3.5 py-2.5 text-xs font-medium text-[#B3261E]"
+                >
+                  {pdfError}
+                </div>
+              )}
 
               {/* Linked Sources Strip */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -649,15 +719,40 @@ export function RaporView({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white"
-              >
-                <Printer className="h-4 w-4" />
-                Cetak / Simpan PDF
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {activeCard.status !== 'terbit' ? (
+                <p className="text-xs text-[#92400E]">
+                  Rapor berstatus draf atau menunggu persetujuan. Ekspor PDF resmi hanya tersedia setelah disetujui Kepala Sekolah.
+                </p>
+              ) : (
+                <p className="text-xs text-[#0E4D45]">
+                  PDF satu halaman menyertakan kop cabang, nomor dokumen, tanggal pengesahan, dan stempel digital bila diatur.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintPreviewOpen(false)}
+                  className="btn-press inline-flex min-h-[44px] items-center rounded-xl border border-[#E6EAF2] px-4 text-sm font-semibold text-[#16233F]"
+                >
+                  Tutup
+                </button>
+                {activeCard.status === 'terbit' && (
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={() => void handleDownloadApprovedPdf()}
+                    className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-60"
+                  >
+                    {downloadingPdf ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileDown className="h-4 w-4" />
+                    )}
+                    {downloadingPdf ? 'Membuat PDF...' : 'Unduh Rapor PDF'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

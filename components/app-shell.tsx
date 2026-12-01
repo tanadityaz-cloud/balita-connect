@@ -61,6 +61,7 @@ import type {
   DemoRole,
   NavSectionId,
   NotificationItem,
+  ProgramLevel,
 } from '@/lib/types';
 
 export interface NavItemConfig {
@@ -137,6 +138,9 @@ interface AppShellProps {
   demoMode: boolean;
   demoRole: DemoRole;
   onChangeRole: (role: DemoRole) => void;
+  onExitDemoMode?: () => void;
+  assignedClasses?: ProgramLevel[];
+  operationalAccountName?: string;
   branches: Branch[];
   activeBranchId: string;
   onChangeBranch: (branchId: string) => void;
@@ -159,6 +163,9 @@ export function AppShell({
   demoMode,
   demoRole,
   onChangeRole,
+  onExitDemoMode,
+  assignedClasses = [],
+  operationalAccountName,
   branches,
   activeBranchId,
   onChangeBranch,
@@ -175,6 +182,11 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const isVerifiedSuperAdmin = isSuperAdminEmail(authUserEmail);
+  const effectiveAccountName = demoMode
+    ? isVerifiedSuperAdmin && demoRole === 'super_admin'
+      ? authUserDisplayName || 'Super Admin'
+      : ROLE_SPECS[demoRole].userName
+    : operationalAccountName || authUserDisplayName || ROLE_SPECS[demoRole].userName;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tabletCollapsed, setTabletCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -358,45 +370,73 @@ export function AppShell({
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#0B205B] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="demo-role-select"
-                  className="block text-[11px] font-semibold text-[#BCE9D7]"
-                >
-                  Peran RBAC Aktif
-                </label>
-                <span className="font-mono text-[10px] text-[#9BB2E6]">
-                  {activePermCount}/23 izin
-                </span>
+            {demoMode ? (
+              <div className="rounded-2xl border border-[#E5B84B]/40 bg-[#0B205B] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="demo-role-select"
+                    className="block text-[11px] font-semibold text-[#FDE68A]"
+                  >
+                    Peran Contoh (Mode Demo)
+                  </label>
+                  <span className="font-mono text-[10px] text-[#9BB2E6]">
+                    {activePermCount}/23 izin
+                  </span>
+                </div>
+                <div className="relative mt-1.5">
+                  <select
+                    id="demo-role-select"
+                    value={demoRole}
+                    onChange={(e) => onChangeRole(e.target.value as DemoRole)}
+                    className="w-full min-h-[40px] appearance-none rounded-xl border border-white/15 bg-white/10 py-2 pl-3 pr-8 text-xs font-semibold text-white focus:border-[#BCE9D7] focus:outline-none"
+                  >
+                    {ROLE_ORDER.map((roleKey) => {
+                      const spec = ROLE_SPECS[roleKey];
+                      const count = ROLE_PERMISSIONS[roleKey].length;
+                      return (
+                        <option
+                          key={roleKey}
+                          value={roleKey}
+                          className="text-[#16233F]"
+                        >
+                          {spec.label} ({count} izin)
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#BCE9D7]" />
+                </div>
+                <p className="mt-1.5 text-[11px] text-[#9BB2E6]">
+                  {persona.scopeNote}
+                </p>
               </div>
-              <div className="relative mt-1.5">
-                <select
-                  id="demo-role-select"
-                  value={demoRole}
-                  onChange={(e) => onChangeRole(e.target.value as DemoRole)}
-                  className="w-full min-h-[40px] appearance-none rounded-xl border border-white/15 bg-white/10 py-2 pl-3 pr-8 text-xs font-semibold text-white focus:border-[#BCE9D7] focus:outline-none"
-                >
-                  {ROLE_ORDER.map((roleKey) => {
-                    const spec = ROLE_SPECS[roleKey];
-                    const count = ROLE_PERMISSIONS[roleKey].length;
-                    return (
-                      <option
-                        key={roleKey}
-                        value={roleKey}
-                        className="text-[#16233F]"
-                      >
-                        {spec.label} ({count} izin)
-                      </option>
-                    );
-                  })}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#BCE9D7]" />
+            ) : (
+              <div className="rounded-2xl border border-white/10 bg-[#0B205B] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#BCE9D7]">
+                    <Lock className="h-3 w-3 shrink-0" />
+                    Peran Akun Operasional
+                  </span>
+                  <span className="font-mono text-[10px] text-[#9BB2E6]">
+                    {activePermCount}/23 izin
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm font-bold text-white">
+                  {persona.label}
+                </p>
+                {demoRole === 'guru' && (
+                  <p className="mt-1 text-[11px] font-medium text-[#BCE9D7]">
+                    Kelas ampu:{' '}
+                    {assignedClasses.length > 0
+                      ? assignedClasses.join(', ')
+                      : 'Belum ditetapkan'}
+                  </p>
+                )}
+                <p className="mt-1 text-[11px] text-[#9BB2E6]">
+                  Ditetapkan oleh admin sekolah (tidak bisa diubah sendiri).
+                </p>
               </div>
-              <p className="mt-1.5 text-[11px] text-[#9BB2E6]">
-                {persona.scopeNote}
-              </p>
-            </div>
+            )}
           </>
         ) : (
           <button
@@ -484,15 +524,26 @@ export function AppShell({
                 <AlertTriangle className="h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
                 <span>MODE DEMO — data contoh, bukan data operasional</span>
               </div>
-              {canAccessSection(demoRole, 'pengaturan') && activeSection !== 'pengaturan' && (
-                <button
-                  type="button"
-                  onClick={() => handleNavClick('pengaturan')}
-                  className="rounded-lg border border-[#D99B26] bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-[#5C3A00] hover:bg-white"
-                >
-                  Kelola di Pengaturan
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {canAccessSection(demoRole, 'pengaturan') && activeSection !== 'pengaturan' && (
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('pengaturan')}
+                    className="rounded-lg border border-[#D99B26] bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-[#5C3A00] hover:bg-white"
+                  >
+                    Kelola di Pengaturan
+                  </button>
+                )}
+                {onExitDemoMode && (
+                  <button
+                    type="button"
+                    onClick={onExitDemoMode}
+                    className="rounded-lg border border-[#B45309] bg-[#B45309] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#92400E]"
+                  >
+                    Keluar Mode Demo
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -605,8 +656,8 @@ export function AppShell({
                   id="header-branch-select"
                   value={activeBranchId}
                   onChange={(e) => onChangeBranch(e.target.value)}
-                  disabled={branches.length === 0}
-                  className="h-10 appearance-none rounded-xl border border-[#E6EAF2] bg-white pl-3 pr-8 text-xs font-semibold text-[#16233F] hover:border-[#173FAD] focus:border-[#173FAD] focus:outline-none disabled:opacity-60"
+                  disabled={branches.length === 0 || (!demoMode && !allowMultiBranch)}
+                  className="h-10 appearance-none rounded-xl border border-[#E6EAF2] bg-white pl-3 pr-8 text-xs font-semibold text-[#16233F] hover:border-[#173FAD] focus:border-[#173FAD] focus:outline-none disabled:opacity-70"
                 >
                   {branches.length === 0 ? (
                     <option value="all">Belum ada cabang</option>
@@ -711,17 +762,11 @@ export function AppShell({
                 className="btn-press flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E6EAF2] bg-white py-1 pl-1.5 pr-3 hover:bg-[#FFF9F0]"
               >
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#173FAD] font-display text-xs font-bold text-white">
-                  {getInitials(
-                    isVerifiedSuperAdmin && demoRole === 'super_admin'
-                      ? authUserDisplayName || 'Super Admin'
-                      : persona.userName
-                  )}
+                  {getInitials(effectiveAccountName)}
                 </span>
                 <div className="hidden text-left sm:block">
                   <p className="text-xs font-semibold leading-tight text-[#16233F]">
-                    {isVerifiedSuperAdmin && demoRole === 'super_admin'
-                      ? authUserDisplayName || 'Super Admin'
-                      : persona.userName}
+                    {effectiveAccountName}
                   </p>
                   <p className="text-[11px] leading-tight text-[#5A6B8A]">
                     {persona.label}
@@ -733,9 +778,7 @@ export function AppShell({
                 <div className="absolute right-0 top-13 z-40 w-64 rounded-2xl border border-[#E6EAF2] bg-white p-2 shadow-[0_14px_36px_rgba(22,35,63,0.14)]">
                   <div className="border-b border-[#E6EAF2] px-3 py-2.5">
                     <p className="text-sm font-semibold text-[#16233F]">
-                      {isVerifiedSuperAdmin && demoRole === 'super_admin'
-                        ? authUserDisplayName || 'Super Admin'
-                        : persona.userName}
+                      {effectiveAccountName}
                     </p>
                     <p className="text-xs text-[#5A6B8A]">{persona.roleTitle}</p>
                     <p className="mt-1 font-mono text-[11px] text-[#008F83]">
@@ -746,7 +789,7 @@ export function AppShell({
                         {authUserEmail}
                       </p>
                     )}
-                    {isVerifiedSuperAdmin && (
+                    {!demoMode && isVerifiedSuperAdmin && (
                       <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-[#E8F8F4] px-2 py-0.5 text-[10px] font-semibold text-[#00695F]">
                         <ShieldCheck className="h-3 w-3" />
                         Akun Super Admin Terverifikasi
@@ -754,7 +797,7 @@ export function AppShell({
                     )}
                   </div>
                   <div className="mt-1 space-y-1">
-                    {isParent && (
+                    {demoMode && isParent && (
                       <button
                         type="button"
                         onClick={() => {
@@ -766,8 +809,8 @@ export function AppShell({
                         className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[#173FAD] hover:bg-[#FFF9F0]"
                       >
                         {isVerifiedSuperAdmin
-                          ? 'Kembali ke Mode Staf (Super Admin)'
-                          : 'Kembali ke Mode Staf (Kepala Sekolah)'}
+                          ? 'Kembali ke Peran Contoh (Super Admin)'
+                          : 'Kembali ke Peran Contoh (Kepala Sekolah)'}
                       </button>
                     )}
                     <button
@@ -779,7 +822,9 @@ export function AppShell({
                       className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[#B3261E] hover:bg-[#FDECEA]"
                     >
                       <LogOut className="h-4 w-4" />
-                      Keluar Akun Google
+                      {demoMode && !authUserEmail
+                        ? 'Keluar Mode Demo'
+                        : 'Keluar Akun Google'}
                     </button>
                   </div>
                 </div>

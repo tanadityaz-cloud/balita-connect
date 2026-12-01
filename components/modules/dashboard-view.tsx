@@ -5,11 +5,14 @@ import { motion } from 'motion/react';
 import {
   ArrowRight,
   Baby,
-  Building2,
+  BookOpen,
   CalendarClock,
+  Check,
+  CheckCircle2,
   ClipboardCheck,
   FileText,
   FlaskConical,
+  Lock,
   UserPlus,
   Wallet,
 } from 'lucide-react';
@@ -22,6 +25,12 @@ import {
   hasPermission,
   PERMISSIONS,
 } from '@/lib/rbac';
+import {
+  getCompletedCoreStepsCount,
+  getHighestUnlockedStep,
+  getOnboardingProgressPercent,
+  ONBOARDING_STEPS,
+} from '@/lib/onboarding-setup';
 import {
   DAILY_FLOW_SCHEDULE,
   WEEKLY_ATTENDANCE_DATA,
@@ -40,11 +49,16 @@ import type {
   Invoice,
   LeaveRequest,
   NavSectionId,
+  OnboardingSetupState,
+  OnboardingStepNumber,
+  ProgramLevel,
 } from '@/lib/types';
 
 interface DashboardViewProps {
   demoMode: boolean;
   demoRole: DemoRole;
+  actorName?: string;
+  assignedClasses?: ProgramLevel[];
   activeBranchId: string;
   branches: Branch[];
   childrenList: Child[];
@@ -52,6 +66,10 @@ interface DashboardViewProps {
   invoices: Invoice[];
   leads: AdmissionLead[];
   leaveRequests: LeaveRequest[];
+  onboardingSetup: OnboardingSetupState;
+  officialFeesKbStatus?: 'aktif' | 'menunggu_persetujuan' | 'belum_ada';
+  canManageOnboarding: boolean;
+  onOpenOnboardingWizard: (step?: OnboardingStepNumber) => void;
   onNavigate: (section: NavSectionId) => void;
   onCreateDailyReport: () => void;
   onOpenChild: (childId: string) => void;
@@ -71,6 +89,8 @@ function useHydrationSafeGreeting() {
 export function DashboardView({
   demoMode,
   demoRole,
+  actorName,
+  assignedClasses = [],
   activeBranchId,
   branches,
   childrenList,
@@ -78,6 +98,10 @@ export function DashboardView({
   invoices,
   leads,
   leaveRequests,
+  onboardingSetup,
+  officialFeesKbStatus = 'belum_ada',
+  canManageOnboarding,
+  onOpenOnboardingWizard,
   onNavigate,
   onCreateDailyReport,
   onOpenChild,
@@ -92,23 +116,31 @@ export function DashboardView({
     leads.length === 0 &&
     invoices.length === 0 &&
     reports.length === 0;
+  const setupProgressPct = getOnboardingProgressPercent(onboardingSetup);
+  const completedCoreCount = getCompletedCoreStepsCount(onboardingSetup);
+  const nextSetupStep = getHighestUnlockedStep(onboardingSetup.completedSteps);
+  const enabledSetupPrograms = onboardingSetup.programs.filter((p) => p.enabled);
+  const totalSetupClassrooms = enabledSetupPrograms.reduce(
+    (sum, p) => sum + p.classrooms.length,
+    0
+  );
 
-  // Role-aware & branch-aware scoping (Guru focuses on Toddler & Playgroup)
+  // Role-aware & branch-aware scoping (Guru strictly scoped to assignedClasses)
   const scopedChildren = childrenList.filter((c) => {
     const branchMatch = isAllBranches || c.branchId === activeBranchId;
     if (!branchMatch) return false;
     if (demoRole === 'guru') {
-      return c.program === 'Toddler' || c.program === 'Playgroup';
+      return assignedClasses.length > 0 && assignedClasses.includes(c.program);
     }
     return true;
   });
 
+  const scopedChildIds = new Set(scopedChildren.map((c) => c.id));
   const scopedReports = reports.filter((r) => {
     const branchMatch = isAllBranches || r.branchId === activeBranchId;
     if (!branchMatch) return false;
     if (demoRole === 'guru') {
-      const child = childrenList.find((c) => c.id === r.childId);
-      return child?.program === 'Toddler' || child?.program === 'Playgroup';
+      return scopedChildIds.has(r.childId);
     }
     return true;
   });
@@ -189,19 +221,23 @@ export function DashboardView({
   const timeGreeting = useHydrationSafeGreeting();
 
   const greetingName =
-    demoRole === 'owner'
+    actorName ||
+    (demoRole === 'owner'
       ? 'Ibu Nadia'
       : demoRole === 'kepala_sekolah'
       ? 'Ibu Rini'
       : demoRole === 'guru'
       ? 'Ibu Sari'
-      : 'Bapak Dimas';
+      : 'Bapak Dimas');
+
+  const assignedClassLabel =
+    assignedClasses.length > 0 ? assignedClasses.join(', ') : 'kelas ampu';
 
   const summaryLine =
     demoRole === 'staf_keuangan'
       ? `Ada ${unpaidInvoices.length} tagihan SPP belum lunas senilai ${formatRupiah(unpaidTotal)} yang perlu ditindaklanjuti minggu ini.`
       : demoRole === 'guru'
-      ? `${presentToday} dari ${activeChildrenCount} anak kelas Toddler dan Playgroup hadir hari ini, dengan ${revisionReports.length} laporan perlu revisi.`
+      ? `${presentToday} dari ${activeChildrenCount} anak kelas ${assignedClassLabel} hadir hari ini, dengan ${revisionReports.length} laporan perlu revisi.`
       : `${presentToday} dari ${activeChildrenCount} anak hadir hari ini, ${waitingReviewReports.length} laporan menunggu review, dan ${newLeads.length} lead baru masuk ke pipeline.`;
 
   const attentionQueue = [
@@ -324,8 +360,10 @@ export function DashboardView({
             </h2>
 
             <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#E4ECFD] sm:text-[15px]">
-              {isCleanEmptyWorkspace
-                ? 'Ruang kerja operasional Anda dimulai bersih tanpa data contoh. Ikuti panduan memulai di bawah untuk menambahkan cabang dan siswa pertama, atau nyalakan Mode Demo di Pengaturan.'
+              {!demoMode && onboardingSetup.status !== 'completed'
+                ? `Ruang kerja operasional Anda dimulai bersih tanpa data contoh. Progres Penyiapan Awal saat ini ${setupProgressPct}% (${completedCoreCount} dari 5 langkah utama tersimpan).`
+                : isCleanEmptyWorkspace
+                ? 'Penyiapan awal ruang kerja sudah selesai 100%. Mulai jalankan 3 alur pertama di bawah: tambah anak, buat laporan harian, dan buat tagihan SPP.'
                 : summaryLine}
             </p>
           </div>
@@ -405,121 +443,278 @@ export function DashboardView({
         </section>
       </div>
 
-      {/* Getting-Started Guide when Operational Mode starts cleanly at zero */}
-      {isCleanEmptyWorkspace && (
+      {/* Operational Mode Onboarding Progress Card (shown until setup is 100% completed) */}
+      {!demoMode && onboardingSetup.status !== 'completed' && (
         <section
-          aria-label="Panduan memulai ruang kerja operasional"
-          className="rounded-[20px] border border-[#BCE9D7] bg-white p-6"
+          aria-label="Progres Penyiapan Awal ruang kerja"
+          className="rounded-[20px] border border-[#CBD5E1] bg-white p-6"
         >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusChip label="Mode Asli · Mulai dari Nol" tone="teal" />
-                <span className="text-xs font-medium text-[#5A6B8A]">
-                  Data tersimpan ke Cloud Firestore
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-[#5A6B8A]">
+                <span className="font-semibold text-[#173FAD]">
+                  Penyiapan Awal Ruang Kerja
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {completedCoreCount} dari 5 langkah utama selesai ({setupProgressPct}%)
                 </span>
               </div>
-              <h3 className="mt-2 font-display text-lg font-bold text-[#16233F]">
-                Panduan Memulai Balita Center
+              <h3 className="mt-1.5 font-display text-lg font-bold text-[#16233F]">
+                Lengkapi Penyiapan Awal sebelum mulai operasional
               </h3>
-              <p className="mt-1 text-sm text-[#5A6B8A]">
-                Seluruh metrik menampilkan angka 0 karena Mode Demo sedang mati dan belum ada data operasional yang dicatat. Pilih langkah pertama di bawah ini:
+              <p className="mt-1 max-w-2xl text-sm text-[#5A6B8A]">
+                Setiap langkah diselesaikan berurutan dan tersimpan otomatis ke Cloud Firestore tanpa data contoh. Anda dapat menyimpan sebagian lalu melanjutkan kapan saja.
               </p>
             </div>
-            {onToggleDemoMode && (
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {canManageOnboarding && (
+                <button
+                  type="button"
+                  onClick={() => onOpenOnboardingWizard(nextSetupStep)}
+                  className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 text-sm font-semibold text-white hover:bg-[#102C7A]"
+                >
+                  <span>
+                    {completedCoreCount === 0
+                      ? 'Mulai Penyiapan Awal'
+                      : nextSetupStep === 6
+                      ? 'Selesaikan Penyiapan (Langkah 6)'
+                      : `Lanjutkan Penyiapan (Langkah ${nextSetupStep})`}
+                  </span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              )}
+              {onToggleDemoMode && (
+                <button
+                  type="button"
+                  onClick={() => onToggleDemoMode(true)}
+                  className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#D97706] bg-[#FFF9E6] px-4 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                >
+                  <FlaskConical className="h-4 w-4" />
+                  Lihat Mode Demo
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="mt-5">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#16233F]">
+              <span>Status Penyiapan</span>
+              <span className="tabular-nums text-[#008F83]">{setupProgressPct}%</span>
+            </div>
+            <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#E6EAF2]">
+              <div
+                style={{ width: `${Math.max(setupProgressPct, 3)}%` }}
+                className="h-full rounded-full bg-[#008F83] transition-all duration-300"
+              />
+            </div>
+          </div>
+
+          {/* Sequential 5-Step Status Strip */}
+          <ol className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            {ONBOARDING_STEPS.slice(0, 5).map((stepMeta) => {
+              const done = onboardingSetup.completedSteps.includes(stepMeta.step);
+              const isNext = !done && stepMeta.step === nextSetupStep;
+              const locked = !done && stepMeta.step > nextSetupStep;
+
+              return (
+                <li
+                  key={stepMeta.step}
+                  className={
+                    done
+                      ? 'flex flex-col justify-between rounded-xl border border-[#BCE9D7] bg-[#F2FBF7]/80 p-3.5'
+                      : isNext
+                      ? 'flex flex-col justify-between rounded-xl border border-[#173FAD] bg-[#EEF3FF]/60 p-3.5'
+                      : 'flex flex-col justify-between rounded-xl border border-[#E6EAF2] bg-[#FFF9F0]/45 p-3.5'
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold tabular-nums text-[#5A6B8A]">
+                      Langkah {stepMeta.step}
+                    </span>
+                    {done ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#008F83]">
+                        <Check className="h-3.5 w-3.5" />
+                        Selesai
+                      </span>
+                    ) : locked ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8A98B2]">
+                        <Lock className="h-3 w-3" />
+                        Terkunci
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-[#173FAD]">
+                        Berikutnya
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 font-display text-xs font-bold text-[#16233F]">
+                    {stepMeta.shortTitle}
+                  </p>
+                </li>
+              );
+            })}
+          </ol>
+
+          {!canManageOnboarding && (
+            <p className="mt-4 text-xs text-[#5A6B8A]">
+              Penyiapan awal hanya dapat diubah oleh Super Admin, Owner, Branch Manager, atau Kepala Sekolah.
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Operational Mode 100% Completed Card + Short Guide to First 3 Operational Flows */}
+      {!demoMode && onboardingSetup.status === 'completed' && (
+        <section
+          aria-label="Status penyiapan 100 persen dan panduan 3 alur pertama"
+          className="rounded-[20px] border border-[#BCE9D7] bg-white p-6"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-[#0E4D45]">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#008F83]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Status Penyiapan 100%
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {onboardingSetup.orgBranch.branchName || activeBranch?.name || 'Cabang Aktif'}
+                </span>
+                {onboardingSetup.academicPeriod.academicYear && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      TA {onboardingSetup.academicPeriod.academicYear}
+                    </span>
+                  </>
+                )}
+                {enabledSetupPrograms.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      {enabledSetupPrograms.length} program, {totalSetupClassrooms} kelas
+                    </span>
+                  </>
+                )}
+              </div>
+              <h3 className="mt-1.5 font-display text-lg font-bold text-[#16233F]">
+                Ruang kerja siap dipakai: panduan singkat 3 alur pertama
+              </h3>
+              <p className="mt-1 text-sm text-[#5A6B8A]">
+                Struktur sekolah, pengguna awal, dan biaya resmi sudah tersimpan. Jalankan 3 alur operasional utama di bawah ini:
+              </p>
+            </div>
+
+            {canManageOnboarding && (
               <button
                 type="button"
-                onClick={() => onToggleDemoMode(true)}
-                className="btn-press inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[#D97706] bg-[#FFF9E6] px-4 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                onClick={() => onOpenOnboardingWizard(6)}
+                className="btn-press inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#D4DCEB] bg-white px-4 text-xs font-semibold text-[#16233F] hover:border-[#173FAD] hover:text-[#173FAD]"
               >
-                <FlaskConical className="h-4 w-4" />
-                Aktifkan Mode Demo (Lihat Data Contoh)
+                Tinjau Penyiapan
               </button>
             )}
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <button
-              type="button"
-              onClick={() => onNavigate('cabang')}
-              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
-            >
-              <div>
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#173FAD] border border-[#E6EAF2]">
-                  <Building2 className="h-4 w-4" />
+          {officialFeesKbStatus === 'menunggu_persetujuan' && (
+            <div className="mt-4 flex flex-col gap-2.5 rounded-xl border border-[#F5D08A] bg-[#FFF9E6] px-4 py-3 text-xs text-[#92400E] sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2">
+                <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+                <span>
+                  Dokumen <strong>Biaya Resmi & SPP</strong> dari Langkah 5 masih berstatus <strong>Menunggu Persetujuan</strong> di Bank Pengetahuan Ailsa. Setujui agar Ailsa dapat menjawab pertanyaan tarif orang tua.
                 </span>
-                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
-                  1. Tambah Cabang Pertama
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
-                  Buat profil sekolah, alamat, dan kepala cabang aktif.
-                </p>
               </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
-                Buka menu Cabang <ArrowRight className="h-3.5 w-3.5" />
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('ailsa')}
+                className="btn-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[#B45309] px-3.5 font-semibold text-white hover:bg-[#92400E]"
+              >
+                Buka Bank Pengetahuan Ailsa
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
+          {/* 3 First Operational Flows */}
+          <div className="mt-5 grid grid-cols-1 gap-3.5 md:grid-cols-3">
             <button
               type="button"
               onClick={() => onNavigate('anak')}
-              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
+              className="btn-press group flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
             >
               <div>
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#008F83] border border-[#E6EAF2]">
-                  <Baby className="h-4 w-4" />
-                </span>
-                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
-                  2. Daftarkan Anak Pertama
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6EAF2] bg-white text-[#173FAD]">
+                    <Baby className="h-4 w-4" />
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-[#5A6B8A]">
+                    {childrenList.length} anak
+                  </span>
+                </div>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F] group-hover:text-[#173FAD]">
+                  1. Tambah Anak
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
-                  Catat biodata anak, kelas Montessori, alergi, dan kontak wali.
+                  Daftarkan biodata anak, pilih program dan kelas, catat alergi, serta data wali.
                 </p>
               </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
-                Buka menu Anak <ArrowRight className="h-3.5 w-3.5" />
+              <span className="mt-3.5 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
+                Tambah anak pertama <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => onNavigate('admission')}
-              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
+              onClick={onCreateDailyReport}
+              className="btn-press group flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#008F83] hover:bg-white"
             >
               <div>
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#173FAD] border border-[#E6EAF2]">
-                  <UserPlus className="h-4 w-4" />
-                </span>
-                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
-                  3. Catat Lead Admission
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6EAF2] bg-white text-[#008F83]">
+                    <ClipboardCheck className="h-4 w-4" />
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-[#5A6B8A]">
+                    {reports.length} laporan
+                  </span>
+                </div>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F] group-hover:text-[#008F83]">
+                  2. Buat Laporan Harian
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
-                  Masukkan calon siswa baru dan jadwalkan sesi trial kelas.
+                  Isi aktivitas Montessori berbintang beserta apparatus dan unggah foto sebelum diterbitkan.
                 </p>
               </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
-                Buka Admission <ArrowRight className="h-3.5 w-3.5" />
+              <span className="mt-3.5 inline-flex items-center gap-1 text-xs font-semibold text-[#008F83]">
+                Buat laporan harian <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => onNavigate('pengaturan')}
-              className="btn-press flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#D97706] hover:bg-white"
+              onClick={() => onNavigate('keuangan')}
+              className="btn-press group flex flex-col justify-between rounded-2xl border border-[#E6EAF2] bg-[#FFF9F0]/60 p-4 text-left transition-colors hover:border-[#173FAD] hover:bg-white"
             >
               <div>
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#B45309] border border-[#E6EAF2]">
-                  <FlaskConical className="h-4 w-4" />
-                </span>
-                <p className="mt-3 font-display text-sm font-bold text-[#16233F]">
-                  4. Coba Mode Demo
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6EAF2] bg-white text-[#173FAD]">
+                    <Wallet className="h-4 w-4" />
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-[#5A6B8A]">
+                    {invoices.length} tagihan
+                  </span>
+                </div>
+                <p className="mt-3 font-display text-sm font-bold text-[#16233F] group-hover:text-[#173FAD]">
+                  3. Buat Tagihan SPP
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-[#5A6B8A]">
-                  Ingin melihat seluruh 30 modul terisi contoh? Nyalakan saklar Mode Demo di Pengaturan.
+                  Terbitkan SPP massal per kelas menggunakan tarif resmi yang sudah disimpan di Langkah 5.
                 </p>
               </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#B45309]">
-                Buka Pengaturan <ArrowRight className="h-3.5 w-3.5" />
+              <span className="mt-3.5 inline-flex items-center gap-1 text-xs font-semibold text-[#173FAD]">
+                Buka Keuangan & SPP <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </button>
           </div>

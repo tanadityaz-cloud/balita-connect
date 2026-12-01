@@ -275,19 +275,58 @@
             "points",
             "branches",
             "staffUsers",
-            "auditLogs"
+            "auditLogs",
+            "onboardingSetup",
+            "branchFeatureToggles",
+            "branchStampConfigs"
           ]
         },
         "items": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "moduleKey", "items", "updatedAt"]
+    },
+    "UserRoleAssignment": {
+      "title": "UserRoleAssignment",
+      "description": "Authoritative operational RBAC role, branch, class assignment, and active status mapped by lowercase verified email",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "owner",
+            "investor",
+            "branch_manager",
+            "kepala_sekolah",
+            "koordinator_akademik",
+            "guru",
+            "staf_keuangan",
+            "staf_hr",
+            "orang_tua"
+          ]
+        },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "assignedClasses": { "type": "array" },
+        "active": { "type": "boolean" },
+        "invitedBy": { "type": "string", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "workspaceId", "staffId", "name", "role", "branchId", "assignedClasses", "active", "updatedAt"]
     }
   },
   "firestore": {
+    "/userRoles/{emailKey}": {
+      "schema": { "$ref": "#/entities/UserRoleAssignment" },
+      "description": "Operational role assignments created by super_admin or owner via the Pengguna module"
+    },
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
-      "description": "Root ERP workspace document owned by authenticated user"
+      "description": "Root ERP workspace document owned by authenticated super_admin or owner"
     },
     "/workspaces/{workspaceId}/children/{childId}": {
       "schema": { "$ref": "#/entities/Child" },

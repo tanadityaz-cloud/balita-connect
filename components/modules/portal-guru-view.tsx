@@ -31,6 +31,7 @@ import type {
 
 interface PortalGuruViewProps {
   demoRole: DemoRole;
+  assignedClasses?: ProgramLevel[];
   activeBranchId: string;
   branches: Branch[];
   childrenList: Child[];
@@ -46,6 +47,7 @@ interface PortalGuruViewProps {
 
 export function PortalGuruView({
   demoRole,
+  assignedClasses,
   activeBranchId,
   branches,
   childrenList,
@@ -71,11 +73,14 @@ export function PortalGuruView({
   }, [staffList, actorName, activeBranchId]);
 
   const myClasses: ProgramLevel[] = useMemo(() => {
-    if (demoRole === 'guru' && teacherProfile?.assignedClasses.length) {
-      return teacherProfile.assignedClasses;
+    if (demoRole === 'guru') {
+      if (Array.isArray(assignedClasses)) {
+        return assignedClasses;
+      }
+      return teacherProfile?.assignedClasses || [];
     }
     return ['Toddler', 'Playgroup', 'TK A', 'TK B'];
-  }, [demoRole, teacherProfile]);
+  }, [demoRole, assignedClasses, teacherProfile]);
 
   const [selectedClass, setSelectedClass] = useState<'Semua' | ProgramLevel>('Semua');
   const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({});

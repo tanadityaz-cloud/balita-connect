@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Eye,
+  Link2,
   Loader2,
   Plus,
   Send,
@@ -22,12 +23,17 @@ import {
   getReportStatusMeta,
 } from '@/components/ui-primitives';
 import {
+  EXTRA_FEATURE_DISCLAIMER,
+  resolveBranchFeatureToggles,
+} from '@/lib/branch-features';
+import {
   HOME_ACTIVITY_CATALOG,
   SAMPLE_REPORT_PHOTOS,
 } from '@/lib/seed-data';
 import { hasPermission, PERMISSIONS } from '@/lib/rbac';
 import { cn, formatShortDate } from '@/lib/utils';
 import type {
+  BranchExtraFeatureToggles,
   Child,
   DailyReport,
   DemoRole,
@@ -38,7 +44,12 @@ import type {
   TeachingMaterial,
 } from '@/lib/types';
 
-import type { PublishRequirementFailure } from '@/lib/server-rules';
+import {
+  evaluatePublishChecklist,
+  type PublishRequirementFailure,
+} from '@/lib/server-rules';
+
+export { evaluatePublishChecklist };
 
 export interface SaveReportResult {
   ok: boolean;
@@ -48,8 +59,10 @@ export interface SaveReportResult {
 }
 
 interface DailyReportsViewProps {
+  demoMode?: boolean;
   demoRole: DemoRole;
   activeBranchId: string;
+  branchFeatureToggles: BranchExtraFeatureToggles[];
   reports: DailyReport[];
   childrenList: Child[];
   staffList: StaffMember[];
@@ -104,31 +117,11 @@ function createBlankDraft(
   };
 }
 
-export function evaluatePublishChecklist(report: DailyReport) {
-  const hasFacilitator = Boolean(report.facilitatorId && report.facilitatorId.trim());
-  const hasStarredApparatus = report.activities.some(
-    (a) => a.isStarred && a.apparatus.trim().length > 0
-  );
-  const hasPhoto = report.photos.length >= 1;
-
-  const missing: string[] = [];
-  if (!hasFacilitator) missing.push('Fasilitator utama belum dipilih');
-  if (!hasStarredApparatus)
-    missing.push('Belum ada minimal 1 aktivitas berbintang dengan apparatus');
-  if (!hasPhoto) missing.push('Belum ada minimal 1 foto dokumentasi terlampir');
-
-  return {
-    hasFacilitator,
-    hasStarredApparatus,
-    hasPhoto,
-    canPublish: hasFacilitator && hasStarredApparatus && hasPhoto,
-    missing,
-  };
-}
-
 export function DailyReportsView({
+  demoMode = false,
   demoRole,
   activeBranchId,
+  branchFeatureToggles,
   reports,
   childrenList,
   staffList,
@@ -142,6 +135,8 @@ export function DailyReportsView({
   const [showRevisionBox, setShowRevisionBox] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [photoCaptionInput, setPhotoCaptionInput] = useState('');
   const [savingReport, setSavingReport] = useState(false);
   const [serverRejection, setServerRejection] = useState<{
     error: string;
@@ -150,15 +145,10 @@ export function DailyReportsView({
 
   const scopedChildren = useMemo(
     () =>
-      childrenList.filter((c) => {
-        const branchOk = activeBranchId === 'all' || c.branchId === activeBranchId;
-        if (!branchOk) return false;
-        if (demoRole === 'guru') {
-          return c.program === 'Toddler' || c.program === 'Playgroup';
-        }
-        return true;
-      }),
-    [childrenList, activeBranchId, demoRole]
+      childrenList.filter(
+        (c) => activeBranchId === 'all' || c.branchId === activeBranchId
+      ),
+    [childrenList, activeBranchId]
   );
 
   const [editingReport, setEditingReport] = useState<DailyReport | null>(() => {
@@ -180,19 +170,17 @@ export function DailyReportsView({
   }, [openCreateDirectly, onConsumeOpenCreate]);
 
   const scopedReports = useMemo(() => {
+    const allowedChildIds = new Set(scopedChildren.map((c) => c.id));
     return reports.filter((r) => {
       const branchOk = activeBranchId === 'all' || r.branchId === activeBranchId;
       if (!branchOk) return false;
-      if (demoRole === 'guru') {
-        const child = childrenList.find((c) => c.id === r.childId);
-        if (child && child.program !== 'Toddler' && child.program !== 'Playgroup') {
-          return false;
-        }
+      if (demoRole === 'guru' && !allowedChildIds.has(r.childId)) {
+        return false;
       }
       if (statusFilter !== 'semua' && r.status !== statusFilter) return false;
       return true;
     });
-  }, [reports, activeBranchId, demoRole, childrenList, statusFilter]);
+  }, [reports, activeBranchId, demoRole, scopedChildren, statusFilter]);
 
   const openCreateEditor = () => {
     const defaultChild = scopedChildren[0] || childrenList[0];
@@ -217,10 +205,53 @@ export function DailyReportsView({
     setServerRejection(null);
   };
 
+  const activeReportToggles = resolveBranchFeatureToggles(
+    editingReport?.branchId,
+    branchFeatureToggles
+  );
+
+  const handleAddPhotoByUrl = () => {
+    if (!editingReport) return;
+    const rawUrl = photoUrlInput.trim();
+    if (!rawUrl) {
+      setUploadError('Isi URL foto terlebih dahulu (contoh: https://...).');
+      return;
+    }
+    const isValidUrl =
+      /^https?:\/\/\S+/i.test(rawUrl) || rawUrl.startsWith('/api/media/');
+    if (!isValidUrl) {
+      setUploadError(
+        'URL foto harus diawali dengan https:// atau http:// yang valid.'
+      );
+      return;
+    }
+    setUploadError('');
+    setEditingReport({
+      ...editingReport,
+      photos: [
+        ...editingReport.photos,
+        {
+          id: `photo-url-${Date.now()}`,
+          url: rawUrl,
+          caption: photoCaptionInput.trim() || 'Dokumentasi kegiatan kelas',
+        },
+      ],
+    });
+    setPhotoUrlInput('');
+    setPhotoCaptionInput('');
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !editingReport) return;
+
+    if (!activeReportToggles.directMediaUploadEnabled) {
+      setUploadError(
+        'Unggah media langsung sedang MATI untuk cabang ini. Gunakan tautan URL foto atau aktifkan saklar di Pengaturan (khusus Owner / Branch Manager).'
+      );
+      return;
+    }
 
     setUploadError('');
     setUploadingPhoto(true);
@@ -695,51 +726,115 @@ export function DailyReportsView({
                     Foto Dokumentasi
                   </h3>
                   <p className="text-xs text-[#5A6B8A]">
-                    Unggah foto JPG/PNG/WebP (maks 5 MB) ke penyimpanan server atau gunakan foto contoh.
+                    {activeReportToggles.directMediaUploadEnabled
+                      ? 'Masukkan URL foto (sesuai PRD) atau unggah berkas JPG/PNG/WebP langsung (saklar fitur tambahan cabang menyala).'
+                      : 'Masukkan tautan URL foto dokumentasi kegiatan (sesuai perilaku PRD Balita Center v2.0).'}
                   </p>
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <label className="btn-press inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#173FAD] bg-[#E8EEFC]/40 px-4 py-2.5 text-sm font-semibold text-[#173FAD] hover:bg-[#E8EEFC]">
-                  {uploadingPhoto ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  {uploadingPhoto ? 'Mengunggah foto...' : 'Unggah Foto ke Server'}
+              {/* PRD Standard: Photo via URL */}
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-6">
+                  <label
+                    htmlFor="report-photo-url"
+                    className="block text-xs font-semibold text-[#16233F]"
+                  >
+                    URL Foto Dokumentasi (HTTPS)
+                  </label>
                   <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    disabled={uploadingPhoto}
-                    onChange={(e) => void handleFileUpload(e)}
-                    className="sr-only"
+                    id="report-photo-url"
+                    type="url"
+                    value={photoUrlInput}
+                    onChange={(e) => setPhotoUrlInput(e.target.value)}
+                    placeholder="https://contoh-penyimpanan-sekolah.id/foto-kegiatan.jpg"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3 text-sm text-[#16233F] focus:border-[#173FAD] focus:outline-none"
                   />
-                </label>
+                </div>
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="report-photo-caption"
+                    className="block text-xs font-semibold text-[#16233F]"
+                  >
+                    Keterangan Foto
+                  </label>
+                  <input
+                    id="report-photo-caption"
+                    type="text"
+                    value={photoCaptionInput}
+                    onChange={(e) => setPhotoCaptionInput(e.target.value)}
+                    placeholder="Mis. Kerja Menara Merah Muda"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3 text-sm text-[#16233F] focus:border-[#173FAD] focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-end sm:col-span-3">
+                  <button
+                    type="button"
+                    onClick={handleAddPhotoByUrl}
+                    className="btn-press inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#173FAD] px-3.5 text-xs font-semibold text-white hover:bg-[#102C7A]"
+                  >
+                    <Link2 className="h-4 w-4" />
+                    Tambah URL Foto
+                  </button>
+                </div>
+              </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextSample =
-                      SAMPLE_REPORT_PHOTOS[
-                        editingReport.photos.length % SAMPLE_REPORT_PHOTOS.length
-                      ];
-                    setEditingReport({
-                      ...editingReport,
-                      photos: [
-                        ...editingReport.photos,
-                        {
-                          ...nextSample,
-                          id: `sample-${Date.now()}`,
-                        },
-                      ],
-                    });
-                  }}
-                  className="btn-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E6EAF2] bg-white px-4 py-2.5 text-sm font-semibold text-[#16233F] hover:bg-[#FFF9F0]"
-                >
-                  <Camera className="h-4 w-4 text-[#008F83]" />
-                  Gunakan Foto Contoh
-                </button>
+              {/* Extra Feature Toggle: Direct File Upload (OFF by default) */}
+              <div className="mt-4 flex flex-col gap-3 border-t border-[#E6EAF2] pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+                {activeReportToggles.directMediaUploadEnabled ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="btn-press inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#173FAD] bg-[#E8EEFC]/40 px-4 py-2.5 text-sm font-semibold text-[#173FAD] hover:bg-[#E8EEFC]">
+                      {uploadingPhoto ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Upload className="h-4 w-4" />
+                      )}
+                      {uploadingPhoto
+                        ? 'Mengunggah foto...'
+                        : 'Unggah Berkas Foto Langsung'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={uploadingPhoto}
+                        onChange={(e) => void handleFileUpload(e)}
+                        className="sr-only"
+                      />
+                    </label>
+                    <span className="text-[11px] font-medium text-[#5A6B8A]">
+                      {EXTRA_FEATURE_DISCLAIMER} (aktif untuk cabang ini)
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#5A6B8A]">
+                    Unggah berkas langsung sedang <strong>MATI</strong> untuk cabang ini ({EXTRA_FEATURE_DISCLAIMER}). Owner atau Branch Manager dapat menyalakannya di Pengaturan bila diperlukan.
+                  </p>
+                )}
+
+                {demoMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextSample =
+                        SAMPLE_REPORT_PHOTOS[
+                          editingReport.photos.length % SAMPLE_REPORT_PHOTOS.length
+                        ];
+                      setEditingReport({
+                        ...editingReport,
+                        photos: [
+                          ...editingReport.photos,
+                          {
+                            ...nextSample,
+                            id: `sample-${Date.now()}`,
+                          },
+                        ],
+                      });
+                    }}
+                    className="btn-press inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[#E6EAF2] bg-white px-4 py-2.5 text-xs font-semibold text-[#16233F] hover:bg-[#FFF9F0]"
+                  >
+                    <Camera className="h-4 w-4 text-[#008F83]" />
+                    Isi URL Foto Contoh (Mode Demo)
+                  </button>
+                )}
               </div>
 
               {uploadError && (

@@ -1,16 +1,14 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '@/firebase-applet-config.json';
+import {
+  auth,
+  firebaseApp,
+  googleAuthProvider,
+} from '@/lib/firebase-auth-client';
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+export { auth, googleAuthProvider };
 
-export const auth = getAuth(app);
-
-export const googleAuthProvider = new GoogleAuthProvider();
-googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
-
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
 
 export enum OperationType {
   CREATE = 'create',

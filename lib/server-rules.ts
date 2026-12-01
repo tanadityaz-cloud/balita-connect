@@ -151,6 +151,39 @@ export function validateDailyReportPublishGate(
   };
 }
 
+export interface PublishChecklistEvaluation {
+  hasFacilitator: boolean;
+  hasStarredApparatus: boolean;
+  hasPhoto: boolean;
+  canPublish: boolean;
+  missing: string[];
+}
+
+/**
+ * Pure 3-requirement checklist evaluator shared between UI and regression tests:
+ * (1) main facilitator selected, (2) >= 1 starred activity with apparatus, (3) >= 1 valid photo.
+ */
+export function evaluatePublishChecklist(
+  report: Partial<DailyReport> | null | undefined
+): PublishChecklistEvaluation {
+  const gate = validateDailyReportPublishGate(report);
+  const hasPhoto = gate.photoCount >= 1;
+  const missing: string[] = [];
+  if (!gate.hasFacilitator) missing.push('Fasilitator utama belum dipilih');
+  if (!gate.hasStarredApparatus) {
+    missing.push('Belum ada minimal 1 aktivitas berbintang dengan apparatus');
+  }
+  if (!hasPhoto) missing.push('Belum ada minimal 1 foto dokumentasi terlampir');
+
+  return {
+    hasFacilitator: gate.hasFacilitator,
+    hasStarredApparatus: gate.hasStarredApparatus,
+    hasPhoto,
+    canPublish: gate.hasFacilitator && gate.hasStarredApparatus && hasPhoto,
+    missing,
+  };
+}
+
 export interface CashBookValidationResult {
   ok: boolean;
   error?: string;

@@ -547,3 +547,95 @@ export interface AuditLogEntry {
   isChildDataAccess: boolean;
   verifiedByServer?: boolean;
 }
+
+export type OnboardingStepNumber = 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface OnboardingOrgBranchData {
+  branchId: string;
+  organizationName: string;
+  branchName: string;
+  shortName: string;
+  city: string;
+  address: string;
+  phone: string;
+  contactEmail: string;
+}
+
+export interface OnboardingProgramClassroom {
+  id: string;
+  name: string;
+  capacity: number;
+}
+
+export interface OnboardingProgramConfig {
+  program: ProgramLevel;
+  enabled: boolean;
+  classrooms: OnboardingProgramClassroom[];
+}
+
+export interface OnboardingAcademicPeriodData {
+  academicYear: string;
+  semesterLabel: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface OnboardingStaffInvite {
+  staffId: string;
+  name: string;
+  email: string;
+}
+
+export interface OnboardingInitialUsersData {
+  kepalaSekolah: OnboardingStaffInvite;
+  stafKeuangan: OnboardingStaffInvite;
+}
+
+export interface OnboardingOfficialFeesData {
+  registrationFee: number | null;
+  sppByProgram: Partial<Record<ProgramLevel, number>>;
+  paymentDueDay: number | null;
+  feeNotes: string;
+  knowledgeEntryId?: string;
+}
+
+export interface OnboardingSetupState {
+  status: 'not_started' | 'in_progress' | 'completed';
+  currentStep: OnboardingStepNumber;
+  completedSteps: OnboardingStepNumber[];
+  pausedForLater: boolean;
+  orgBranch: OnboardingOrgBranchData;
+  programs: OnboardingProgramConfig[];
+  academicPeriod: OnboardingAcademicPeriodData;
+  initialUsers: OnboardingInitialUsersData;
+  officialFees: OnboardingOfficialFeesData;
+  updatedAt?: string;
+  completedAt?: string;
+}
+
+export type ExtraFeatureToggleKey =
+  | 'onlinePaymentEnabled'
+  | 'directMediaUploadEnabled';
+
+export interface BranchExtraFeatureToggles {
+  branchId: string;
+  /** Default false (MATI). Extra feature outside PRD Balita Center v2.0. */
+  onlinePaymentEnabled: boolean;
+  /** Default false (MATI). Extra feature outside PRD Balita Center v2.0. */
+  directMediaUploadEnabled: boolean;
+  /** Optional branch-specific manual payment instruction shown when online payment is OFF. */
+  manualPaymentInstruction?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface BranchDocumentStampConfig {
+  branchId: string;
+  enabled: boolean;
+  signerName: string;
+  signerTitle: string;
+  stampLabel: string;
+  updatedAt?: string;
+}
+
+

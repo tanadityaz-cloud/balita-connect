@@ -1,37 +1,50 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   CheckCircle2,
   CircleAlert,
   CreditCard,
+  Eye,
   FileDown,
   Layers,
   Loader2,
   Plus,
-  Printer,
   ShieldCheck,
 } from 'lucide-react';
-import {
-  OnlinePaymentModal,
-  type VerifiedOnlineSettlement,
-} from '@/components/online-payment-modal';
+import type { VerifiedOnlineSettlement } from '@/components/online-payment-modal';
 import {
   EmptyState,
   Modal,
   StatusChip,
   getInvoiceStatusMeta,
 } from '@/components/ui-primitives';
+import {
+  resolveBranchFeatureToggles,
+  resolveBranchStampConfig,
+} from '@/lib/branch-features';
 import { cn, formatRupiah, formatShortDate } from '@/lib/utils';
 import type {
   Branch,
+  BranchDocumentStampConfig,
+  BranchExtraFeatureToggles,
   CashBookEntry,
   CashBookSourceType,
   Child,
   Invoice,
   InvoiceStatus,
+  OnboardingOfficialFeesData,
   ProgramLevel,
 } from '@/lib/types';
+
+const OnlinePaymentModal = dynamic(
+  () =>
+    import('@/components/online-payment-modal').then(
+      (m) => m.OnlinePaymentModal
+    ),
+  { ssr: false }
+);
 
 export interface CashBookDraftInput {
   branchId: string;
@@ -44,8 +57,13 @@ export interface CashBookDraftInput {
 }
 
 interface FinanceViewProps {
+  demoMode?: boolean;
+  organizationName: string;
+  officialFees?: OnboardingOfficialFeesData;
   activeBranchId: string;
   branches: Branch[];
+  branchFeatureToggles: BranchExtraFeatureToggles[];
+  branchStampConfigs: BranchDocumentStampConfig[];
   invoices: Invoice[];
   cashBook: CashBookEntry[];
   childrenList: Child[];
@@ -68,7 +86,7 @@ const VALID_CASH_SOURCES: CashBookSourceType[] = [
   'konfirmasi_online',
 ];
 
-const DEFAULT_TUITION_BY_PROGRAM: Record<ProgramLevel, number> = {
+const DEMO_TUITION_BY_PROGRAM: Record<ProgramLevel, number> = {
   Toddler: 1650000,
   Playgroup: 1850000,
   'TK A': 2100000,
@@ -76,8 +94,13 @@ const DEFAULT_TUITION_BY_PROGRAM: Record<ProgramLevel, number> = {
 };
 
 export function FinanceView({
+  demoMode = false,
+  organizationName,
+  officialFees,
   activeBranchId,
   branches,
+  branchFeatureToggles,
+  branchStampConfigs,
   invoices,
   cashBook,
   childrenList,
@@ -86,15 +109,51 @@ export function FinanceView({
   onGenerateBulkSpp,
   onAddCashBookEntry,
 }: FinanceViewProps) {
+  const resolveDefaultTariff = (prog: ProgramLevel): number => {
+    const official = officialFees?.sppByProgram?.[prog];
+    if (typeof official === 'number' && official > 0) return official;
+    return demoMode ? DEMO_TUITION_BY_PROGRAM[prog] : 0;
+  };
+
   const [statusFilter, setStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState('');
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkProgram, setBulkProgram] = useState<ProgramLevel>('Playgroup');
   const [bulkPeriod, setBulkPeriod] = useState('Desember 2026');
-  const [bulkAmount, setBulkAmount] = useState(DEFAULT_TUITION_BY_PROGRAM.Playgroup);
+  const [bulkAmount, setBulkAmount] = useState(() =>
+    resolveDefaultTariff('Playgroup')
+  );
+
+  const handleDownloadReceiptPdf = async (inv: Invoice) => {
+    setConfirmError('');
+    setDownloadingPdfId(inv.id);
+    try {
+      const { downloadReceiptPdf } = await import('@/lib/pdf-export');
+      const child = childrenList.find((c) => c.id === inv.childId) || null;
+      const branch = branches.find((b) => b.id === inv.branchId) || null;
+      const stampConfig = resolveBranchStampConfig(branch, branchStampConfigs);
+      await downloadReceiptPdf({
+        organizationName,
+        branch,
+        invoice: inv,
+        child,
+        stampConfig,
+        demoMode,
+      });
+    } catch (err) {
+      setConfirmError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuat berkas PDF kwitansi SPP.'
+      );
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  };
 
   // Buku Kas server-validated modal state
   const [cashModalOpen, setCashModalOpen] = useState(false);
@@ -180,7 +239,7 @@ export function FinanceView({
     try {
       const targetBranch =
         activeBranchId === 'all'
-          ? branches[0]?.id || 'cabang-malang'
+          ? branches[0]?.id || (demoMode ? 'cabang-malang' : '')
           : activeBranchId;
       const result = await onAddCashBookEntry({
         branchId: targetBranch,
@@ -297,7 +356,10 @@ export function FinanceView({
 
         <button
           type="button"
-          onClick={() => setBulkModalOpen(true)}
+          onClick={() => {
+            setBulkAmount(resolveDefaultTariff(bulkProgram));
+            setBulkModalOpen(true);
+          }}
           className="btn-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#173FAD] px-4 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] whitespace-nowrap"
         >
           <Layers className="h-4 w-4" />
@@ -332,6 +394,10 @@ export function FinanceView({
                   {scopedInvoices.map((inv) => {
                     const child = childrenList.find((c) => c.id === inv.childId);
                     const meta = getInvoiceStatusMeta(inv.status);
+                    const branchToggle = resolveBranchFeatureToggles(
+                      inv.branchId,
+                      branchFeatureToggles
+                    );
                     return (
                       <tr key={inv.id} className="hover:bg-[#FFF9F0]/45">
                         <td className="px-5 py-3.5">
@@ -352,24 +418,43 @@ export function FinanceView({
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           {inv.status === 'lunas' ? (
-                            <button
-                              type="button"
-                              onClick={() => setReceiptInvoice(inv)}
-                              className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3 py-1.5 text-xs font-semibold text-[#0E4D45] hover:bg-[#DCF4EA]"
-                            >
-                              <FileDown className="h-3.5 w-3.5" />
-                              Unduh Kwitansi
-                            </button>
-                          ) : (
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setPayingInvoice(inv)}
-                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-1.5 text-xs font-semibold text-[#173FAD] hover:bg-[#dce6fb]"
+                                onClick={() => setReceiptInvoice(inv)}
+                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E6EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#16233F] hover:bg-[#FFF9F0]"
                               >
-                                <CreditCard className="h-3.5 w-3.5" />
-                                Bayar Online
+                                <Eye className="h-3.5 w-3.5" />
+                                Lihat
                               </button>
+                              <button
+                                type="button"
+                                disabled={downloadingPdfId === inv.id}
+                                onClick={() => void handleDownloadReceiptPdf(inv)}
+                                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3 py-1.5 text-xs font-semibold text-[#0E4D45] hover:bg-[#DCF4EA] disabled:opacity-60"
+                              >
+                                {downloadingPdfId === inv.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <FileDown className="h-3.5 w-3.5" />
+                                )}
+                                {downloadingPdfId === inv.id
+                                  ? 'Membuat PDF...'
+                                  : 'Unduh PDF'}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {branchToggle.onlinePaymentEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPayingInvoice(inv)}
+                                  className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-1.5 text-xs font-semibold text-[#173FAD] hover:bg-[#dce6fb]"
+                                >
+                                  <CreditCard className="h-3.5 w-3.5" />
+                                  Bayar Online
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={confirmingId === inv.id}
@@ -401,6 +486,10 @@ export function FinanceView({
             {scopedInvoices.map((inv) => {
               const child = childrenList.find((c) => c.id === inv.childId);
               const meta = getInvoiceStatusMeta(inv.status);
+              const branchToggle = resolveBranchFeatureToggles(
+                inv.branchId,
+                branchFeatureToggles
+              );
               return (
                 <article
                   key={inv.id}
@@ -417,29 +506,46 @@ export function FinanceView({
                     </div>
                     <StatusChip label={meta.label} tone={meta.tone} />
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-[#E6EAF2] pt-3">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6EAF2] pt-3">
                     <span className="font-display text-base font-extrabold tabular-nums text-[#16233F]">
                       {formatRupiah(inv.amount)}
                     </span>
                     {inv.status === 'lunas' ? (
-                      <button
-                        type="button"
-                        onClick={() => setReceiptInvoice(inv)}
-                        className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3.5 py-2 text-xs font-semibold text-[#0E4D45]"
-                      >
-                        <FileDown className="h-4 w-4" />
-                        Unduh Kwitansi
-                      </button>
-                    ) : (
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => setPayingInvoice(inv)}
-                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-2 text-xs font-semibold text-[#173FAD]"
+                          onClick={() => setReceiptInvoice(inv)}
+                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E6EAF2] bg-white px-3 py-2 text-xs font-semibold text-[#16233F]"
                         >
-                          <CreditCard className="h-4 w-4" />
-                          Bayar Online
+                          <Eye className="h-4 w-4" />
+                          Lihat
                         </button>
+                        <button
+                          type="button"
+                          disabled={downloadingPdfId === inv.id}
+                          onClick={() => void handleDownloadReceiptPdf(inv)}
+                          className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#BCE9D7] bg-[#F2FBF7] px-3.5 py-2 text-xs font-semibold text-[#0E4D45] disabled:opacity-60"
+                        >
+                          {downloadingPdfId === inv.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <FileDown className="h-4 w-4" />
+                          )}
+                          Unduh PDF
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {branchToggle.onlinePaymentEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => setPayingInvoice(inv)}
+                            className="btn-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#173FAD]/30 bg-[#E8EEFC] px-3 py-2 text-xs font-semibold text-[#173FAD]"
+                          >
+                            <CreditCard className="h-4 w-4" />
+                            Bayar Online
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={confirmingId === inv.id}
@@ -544,7 +650,7 @@ export function FinanceView({
               onChange={(e) => {
                 const next = e.target.value as ProgramLevel;
                 setBulkProgram(next);
-                setBulkAmount(DEFAULT_TUITION_BY_PROGRAM[next]);
+                setBulkAmount(resolveDefaultTariff(next));
               }}
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#D4DCEB] bg-white px-3.5 text-sm"
             >
@@ -599,7 +705,7 @@ export function FinanceView({
             </button>
             <button
               type="submit"
-              disabled={eligibleBulkCount === 0}
+              disabled={eligibleBulkCount === 0 || bulkAmount <= 0}
               className="btn-press min-h-[44px] rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-40"
             >
               Terbitkan {eligibleBulkCount} Tagihan
@@ -613,7 +719,11 @@ export function FinanceView({
         open={Boolean(receiptInvoice)}
         onClose={() => setReceiptInvoice(null)}
         title="Kwitansi Pembayaran SPP"
-        subtitle="Bukti resmi pelunasan SPP (Data Contoh)"
+        subtitle={
+          demoMode
+            ? 'Bukti pelunasan SPP (Mode Demo)'
+            : 'Bukti resmi pelunasan SPP'
+        }
       >
         {receiptInvoice && (
           <div className="space-y-5">
@@ -621,7 +731,7 @@ export function FinanceView({
               <div className="flex items-start justify-between border-b border-[#E6EAF2] pb-4">
                 <div>
                   <p className="font-display text-lg font-extrabold text-[#173FAD]">
-                    {receiptBranch?.name || 'Balita Center Cabang Malang'}
+                    {receiptBranch?.name || 'Balita Center'}
                   </p>
                   <p className="text-xs text-[#5A6B8A]">
                     {receiptBranch?.address}
@@ -679,7 +789,9 @@ export function FinanceView({
               </div>
 
               <p className="mt-4 text-[11px] text-[#5A6B8A]">
-                Kwitansi ini diterbitkan otomatis dari sistem Balita Center (Prototipe Data Contoh) setelah pembayaran dikonfirmasi staf keuangan.
+                {demoMode
+                  ? 'Kwitansi ini diterbitkan dari Mode Demo (data contoh) setelah pembayaran dikonfirmasi.'
+                  : `Kwitansi resmi ${organizationName || 'Balita Center'} diterbitkan otomatis setelah pembayaran dikonfirmasi staf keuangan.`}
               </p>
             </div>
 
@@ -693,11 +805,18 @@ export function FinanceView({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A]"
+                disabled={downloadingPdfId === receiptInvoice.id}
+                onClick={() => void handleDownloadReceiptPdf(receiptInvoice)}
+                className="btn-press inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#173FAD] px-5 py-2 text-sm font-semibold text-white hover:bg-[#102C7A] disabled:opacity-60"
               >
-                <Printer className="h-4 w-4" />
-                Cetak Kwitansi
+                {downloadingPdfId === receiptInvoice.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="h-4 w-4" />
+                )}
+                {downloadingPdfId === receiptInvoice.id
+                  ? 'Menyiapkan PDF...'
+                  : 'Unduh Kwitansi PDF'}
               </button>
             </div>
           </div>
@@ -874,18 +993,18 @@ export function FinanceView({
         </form>
       </Modal>
 
-      {/* Modal Pembayaran Online SPP */}
-      <OnlinePaymentModal
-        invoice={payingInvoice}
-        childName={
-          payingInvoice
-            ? childrenList.find((c) => c.id === payingInvoice.childId)
-                ?.fullName || 'Siswa'
-            : ''
-        }
-        onClose={() => setPayingInvoice(null)}
-        onSettled={onCompleteOnlinePayment}
-      />
+      {/* Modal Pembayaran Online SPP (only mounted when enabled & active) */}
+      {payingInvoice && (
+        <OnlinePaymentModal
+          invoice={payingInvoice}
+          childName={
+            childrenList.find((c) => c.id === payingInvoice.childId)?.fullName ||
+            'Siswa'
+          }
+          onClose={() => setPayingInvoice(null)}
+          onSettled={onCompleteOnlinePayment}
+        />
+      )}
     </div>
   );
 }
